@@ -1,0 +1,26 @@
+============================================================
+  Q250-V3-Opti ARM64 sm_87 Native Deployment Package (Track B)
+  Target: Jetson Orin (aarch64 / sm_87 / JetPack 6.x)
+  Generated: 2026-11-29 04:18:58 UTC
+  Build host: sujinui-MacBook-Pro.local (x86_64)
+  Note: libtrajectory_kernels.so and TensorRT .engine artifacts
+        are built natively on Jetson Orin (not pre-built here).
+============================================================
+
+=== Artifacts (SHA256, size bytes, relative path) ===
+c8743d8b5a4fac1c11bba42d1672dcf5822c7df84efd0f7328587c1a766d968e  2283  CMakeLists.txt
+7b032ef820defa859eab98be9c66646d6fec93ba0bbe672ea44283c2d78d2d12  3872  README_DEPLOY.md
+38d41a7f91bcccf26e92a59f5ec728d6b2d4ab7eddb1f65c234e7da681336f36  2782  build_cuda.sh
+840c683b3264806bca834d4e47b56795b389b302ce285e4fb1b3f4d68e34e126  9867847  checkpoints/binary/best_model.pth
+6978c5ce500dc733cbc701705681db49b9f4829599a2435756c74b8e0b405d92  9870983  checkpoints/multiclass/best_model.pth
+cd388815111da4f9cef0e8af44b4686a03a46aba19395de40c64f986040ee133  27080  src/cuda/test_trajectory_kernels.cu
+ea4729c4c04a2796693a9b9d88f37af0b5581a54475c82cb69af0ca072008f03  17345  src/cuda/trajectory_bindings.py
+883a3e623b9f0340c36ff11bff34084705529631d1be6b0880e8a4cfd089281b  14690  src/cuda/trajectory_kernels.cu
+1d5239e6dab8a113dde2519faa3e4dd47735a7c46dac5a099e8cb84c6c70c8ab  3283  src/cuda/trajectory_kernels.cuh
+d66c872b74f0b9b9272c517f9683f4092cb7f540cc9e98e95af0b7b21a6d0cb7  43571  src/deployment/export_tensorrt.py
+e42b213b5ba42c0d9f617c8e604b874211e4adfc8d001ca1d4e513014da26c28  6805  user_data_jetson_orin.sh
+362ad18673986fa572bf31c38a4eb08624c8a54277cf7b7c59670be6a54d15b2  18059  validate_target_characteristic_dod.sh
+=== Verification ===
+  cd deploy_package
+  awk '$1 ~ /^[0-9a-f]{64}$/ {print $1 "  " $3}' MANIFEST.txt | sha256sum -c -
+
