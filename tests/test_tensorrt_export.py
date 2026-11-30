@@ -24,6 +24,8 @@ import onnx
 from onnx import TensorProto, helper
 import pytest
 
+from tests.conftest import _is_cuda_available
+
 # ---------------------------------------------------------------------------
 # Try importing export_tensorrt — may fail on hosts without torch/tensorrt
 # ---------------------------------------------------------------------------
@@ -42,9 +44,11 @@ except (ImportError, RuntimeError, NameError):
 
 
 def _skip_if_no_export_module():
-    """Skip test if export_tensorrt module can't be imported."""
+    """Skip test if export_tensorrt module can't be imported or CUDA unavailable."""
     if not _EXPORT_MODULE_AVAILABLE:
         pytest.skip("export_tensorrt module not available (torch/tensorrt missing)")
+    if not _is_cuda_available():
+        pytest.skip("CUDA/TensorRT not available on this host")
 
 
 # ---------------------------------------------------------------------------

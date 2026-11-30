@@ -63,22 +63,34 @@ def _compute_cache_version(
 
 
 def _is_cuda_available() -> bool:
-    """Check if CUDA is available on this machine."""
+    """Check if CUDA (pycuda + tensorrt) is available on this host.
+
+    Only real modules count — MagicMocks that CPU-only test modules
+    place in sys.modules must not be mistaken for CUDA availability.
+    """
     try:
+        import types
+
         import pycuda.driver as cuda  # noqa: F401
         import tensorrt as trt  # noqa: F401
 
-        return True
+        return isinstance(cuda, types.ModuleType) and isinstance(trt, types.ModuleType)
     except ImportError:
         return False
 
 
 def _is_tensorrt_available() -> bool:
-    """Check if TensorRT is available on this machine."""
+    """Check if TensorRT is available on this host.
+
+    Only a real tensorrt module counts — test mocks in sys.modules
+    must not be mistaken for TensorRT availability.
+    """
     try:
+        import types
+
         import tensorrt as trt  # noqa: F401
 
-        return True
+        return isinstance(trt, types.ModuleType)
     except ImportError:
         return False
 
@@ -305,20 +317,69 @@ def pytest_configure(config):
         "markers",
         "target_validation: test designed for Jetson Orin target execution",
     )
+    config.addinivalue_line(
+        "markers",
+        "requires_aws_g5: skip if not running on AWS g5.xlarge (A10G, sm_86)",
+    )
 
 
 def pytest_collection_modifyitems(config, items):
     """Auto-skip CUDA/TensorRT tests when hardware is unavailable."""
     requires_cuda = pytest.mark.skip(reason="CUDA/TensorRT not available on this host")
     requires_jetson = pytest.mark.skip(reason="Not running on Jetson Orin target")
+    requires_aws = pytest.mark.skip(reason="Not running on AWS g5.xlarge (A10G, sm_86)")
 
     for item in items:
         if item.get_closest_marker("requires_cuda") and not _is_cuda_available():
             item.add_marker(requires_cuda)
         if item.get_closest_marker("requires_jetson_orin") and not _is_jetson_orin():
             item.add_marker(requires_jetson)
+        if item.get_closest_marker("requires_aws_g5") and not _is_aws_g5():
+            item.add_marker(requires_aws)
 
 
 def _is_jetson_orin() -> bool:
     """Lightweight Jetson Orin detection (no subprocess in collection)."""
     return os.environ.get("Q250_JETSON_ORIN", "").lower() in ("1", "true", "yes")
+
+
+def _is_aws_g5() -> bool:
+    """Detect if running on AWS g5.xlarge (A10G, sm_86).
+
+    Detection order:
+    1. Q250_AWS_G5 environment variable (explicit override)
+    2. nvidia-smi reports A10G
+    3. EC2 instance metadata indicates g5.xlarge
+    """
+    env_val = os.environ.get("Q250_AWS_G5", "").lower()
+    if env_val in ("1", "true", "yes"):
+        return True
+    try:
+        import subprocess
+
+        result = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if result.returncode == 0:
+            gpu_name = result.stdout.strip().lower()
+            if "a10g" in gpu_name or "a10" in gpu_name:
+                return True
+    except Exception:
+        pass
+    try:
+        import urllib.request
+
+        req = urllib.request.Request(
+            "http://169.254.169.254/latest/meta-data/instance-type",
+            headers={"X-aws-ec2-metadata-token-ttl-seconds": "21600"},
+        )
+        with urllib.request.urlopen(req, timeout=2) as resp:
+            instance_type = resp.read().decode().strip()
+            if instance_type.startswith("g5."):
+                return True
+    except Exception:
+        pass
+    return False

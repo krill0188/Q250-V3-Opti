@@ -92,6 +92,13 @@ class JinkParams(ctypes.Structure):
     ]
 
 
+class CachedTrajectory(ctypes.Structure):
+    _fields_ = [
+        ("num_points", ctypes.c_int),
+        ("points", ctypes.POINTER(TrajectoryPoint)),
+    ]
+
+
 # =============================================================================
 # Shared Library Loader
 # =============================================================================
@@ -165,6 +172,16 @@ class TrajectoryCUDA:
             ctypes.POINTER(ctypes.c_uint),
         ]
         self.lib.launch_jink_trajectory.restype = ctypes.c_int
+
+        # lut_interpolate
+        self.lib.launch_lut_interpolate.argtypes = [
+            ctypes.POINTER(CachedTrajectory),
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.POINTER(TrajectoryPoint),
+            ctypes.c_int,
+        ]
+        self.lib.launch_lut_interpolate.restype = ctypes.c_int
 
     def _check_error(self, err: int, op: str):
         if err != 0:
@@ -302,6 +319,33 @@ class TrajectoryCUDA:
 
         return list(output)
 
+    def lut_interpolate(
+        self,
+        cache_points: List[TrajectoryPoint],
+        scale_factor: float,
+        altitude_scale: float,
+        output_points: int,
+    ) -> List[TrajectoryPoint]:
+        """캐시된 궤적 LUT 보간 (GPU 가속)"""
+
+        cache = CachedTrajectory()
+        cache.num_points = len(cache_points)
+        cache_points_arr = (TrajectoryPoint * len(cache_points))(*cache_points)
+        cache.points = cache_points_arr
+
+        output = (TrajectoryPoint * output_points)()
+
+        err = self.lib.launch_lut_interpolate(
+            ctypes.byref(cache),
+            ctypes.c_float(scale_factor),
+            ctypes.c_float(altitude_scale),
+            output,
+            ctypes.c_int(output_points),
+        )
+        self._check_error(err, "lut_interpolate")
+
+        return list(output)
+
 
 # =============================================================================
 # Fallback: Pure Python Implementation (CUDA 미사용 시)
@@ -388,6 +432,69 @@ class TrajectoryPythonFallback:
             waypoints.append((x, y, z))
 
         return waypoints
+
+    @staticmethod
+    def jink_trajectory(
+        start_pos: Tuple[float, float, float],
+        speed: float = 20.0,
+        descent_rate: float = 10.0,
+        duration: float = 10.0,
+        num_segments: int = 20,
+        seed: Optional[int] = None,
+    ) -> List[Tuple[float, float, float]]:
+        """Pure Python 재현 가능 진크 궤적 (CUDA 미사용 시 폴백)"""
+        import math
+        import time
+
+        if seed is None:
+            seed = int(time.time() * 1000) & 0xFFFFFFFF
+
+        segment_duration = duration / num_segments
+        waypoints = []
+        for idx in range(num_segments + 1):
+            t = idx * segment_duration
+            rng_seed = seed + (idx * 1664525 + 1013904223) & 0xFFFFFFFF
+            rng_seed ^= (rng_seed << 13) & 0xFFFFFFFF
+            rng_seed ^= rng_seed >> 17
+            rng_seed ^= (rng_seed << 5) & 0xFFFFFFFF
+            rng_seed &= 0xFFFFFFFF
+            angle = 2.0 * math.pi * (rng_seed / 4294967296.0)
+
+            if idx == 0:
+                x, y, z = start_pos
+            else:
+                vx = speed * math.cos(angle)
+                vy = speed * math.sin(angle)
+                vz = -descent_rate
+                x = start_pos[0] + vx * t
+                y = start_pos[1] + vy * t
+                z = start_pos[2] + vz * t
+
+            waypoints.append((x, y, z))
+
+        return waypoints
+
+    @staticmethod
+    def lut_interpolate(
+        cache_points: List[Tuple[float, float, float]],
+        scale_factor: float,
+        altitude_scale: float,
+        output_points: int,
+    ) -> List[Tuple[float, float, float]]:
+        """Pure Python LUT 보간 (CUDA 미사용 시 폴백)"""
+        num_cache = len(cache_points)
+        results = []
+        for idx in range(output_points):
+            src_idx = min(int(idx * num_cache / output_points), num_cache - 1)
+            src = cache_points[src_idx]
+            results.append(
+                (
+                    src[0] * scale_factor,
+                    src[1] * scale_factor,
+                    src[2] * altitude_scale,
+                )
+            )
+        return results
 
 
 # =============================================================================

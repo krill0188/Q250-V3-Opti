@@ -34,6 +34,7 @@ from tests.conftest import (
     CALIBRATION_SAMPLES_MIN,
     _compute_cache_version,
     _compute_network_hash,
+    _is_cuda_available,
 )
 
 # ---------------------------------------------------------------------------
@@ -56,9 +57,11 @@ except (ImportError, RuntimeError, NameError):
 
 
 def _skip_if_no_calibrator():
-    """Skip test if INT8Calibrator can't be imported."""
+    """Skip test if INT8Calibrator can't be imported or CUDA unavailable."""
     if not _CALIBRATOR_AVAILABLE:
         pytest.skip("INT8Calibrator not available (torch/tensorrt missing)")
+    if not _is_cuda_available():
+        pytest.skip("CUDA/TensorRT not available on this host")
 
 
 # ---------------------------------------------------------------------------
