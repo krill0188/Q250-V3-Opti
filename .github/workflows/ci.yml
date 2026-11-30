@@ -182,6 +182,10 @@ jobs:
         ls -la build/libtrajectory_kernels.so
         file build/libtrajectory_kernels.so
         echo "Library size: $(du -h build/libtrajectory_kernels.so | cut -f1)"
+    - name: Verify symbol integrity of libtrajectory_kernels.so
+      run: |
+        chmod +x scripts/ci/check_symbol_integrity.sh
+        scripts/ci/check_symbol_integrity.sh build/libtrajectory_kernels.so
     - name: Verify Python bindings copied
       run: |
         ls -la build/trajectory_bindings.py
@@ -216,6 +220,11 @@ jobs:
         else
           echo "TENSORRT_AVAILABLE=false" >> $GITHUB_OUTPUT
         fi
+    - name: Verify TensorRT version pin (8.6.x)
+      if: steps.trt_check.outputs.TENSORRT_AVAILABLE == 'true'
+      run: |
+        chmod +x scripts/ci/check_tensorrt_version.sh
+        scripts/ci/check_tensorrt_version.sh
     - name: Install Python dependencies
       if: steps.trt_check.outputs.TENSORRT_AVAILABLE == 'true'
       run: |
@@ -264,6 +273,11 @@ jobs:
         else
           echo "TENSORRT_AVAILABLE=false" >> $GITHUB_OUTPUT
         fi
+    - name: Verify TensorRT version pin (8.6.x)
+      if: steps.trt_check.outputs.TENSORRT_AVAILABLE == 'true'
+      run: |
+        chmod +x scripts/ci/check_tensorrt_version.sh
+        scripts/ci/check_tensorrt_version.sh
     - name: Install Python dependencies
       if: steps.trt_check.outputs.TENSORRT_AVAILABLE == 'true'
       run: |
@@ -283,6 +297,10 @@ jobs:
       env:
         PATH: /usr/local/cuda-12.2/bin:$PATH
         LD_LIBRARY_PATH: /usr/local/cuda-12.2/lib64:$LD_LIBRARY_PATH
+    - name: Compare INT8 calibration accuracy (Percentile >= Entropy)
+      if: steps.trt_check.outputs.TENSORRT_AVAILABLE == 'true'
+      run: |
+        python3 scripts/ci/compare_int8_calibration.py
     - name: Skip INT8 calibration (no TensorRT on cloud runner)
       if: steps.trt_check.outputs.TENSORRT_AVAILABLE == 'false'
       run: echo "TensorRT not available on cloud runner - INT8 calibration skipped (gate completes, TensorRT steps skipped)"
