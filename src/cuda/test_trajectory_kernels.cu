@@ -704,17 +704,70 @@ bool test_large_num_points() {
 }
 
 // =============================================================================
+// Test function table (one entry per test, for ctest per-test registration)
+// =============================================================================
+
+typedef bool (*test_fn_t);
+struct TestEntry {
+    const char* name;
+    test_fn_t fn;
+};
+
+static const TestEntry TEST_TABLE[] = {
+    {"geometric_dive_basic", test_geometric_dive_basic},
+    {"geometric_dive_speed_clamping", test_geometric_dive_clamping},
+    {"geometric_dive_angle_clamping", test_geometric_dive_angle_clamping},
+    {"spiral_dive_basic", test_spiral_dive_basic},
+    {"spiral_dive_velocity", test_spiral_dive_velocity},
+    {"sine_dive_basic", test_sine_dive_basic},
+    {"jink_trajectory_basic", test_jink_trajectory_basic},
+    {"lut_interpolate_basic", test_lut_interpolate_basic},
+    {"lut_interpolate_identity", test_lut_interpolate_identity},
+    {"edge_case_single_point", test_edge_case_single_point},
+    {"edge_case_zero_points", test_edge_case_zero_points},
+    {"large_num_points_stress", test_large_num_points},
+};
+#define NUM_TESTS (sizeof(TEST_TABLE) / sizeof(TEST_TABLE[0]))
+
+// =============================================================================
 // Main Test Runner
+// Usage:
+//   test_trajectory_kernels            # run all 12 tests (summary)
+//   test_trajectory_kernels <name>     # run a single test by name (ctest)
 // =============================================================================
 
 int main(int argc, char** argv) {
     printf("========================================\n");
     printf("Q250-V3-Opti Trajectory Kernels Test Suite\n");
     printf("========================================\n\n");
-    
+
     TestStats stats;
-    
-    // Run all tests
+
+    if (argc > 1) {
+        // Run a single test by name (used by ctest per-test registration)
+        const char* requested = argv[1];
+        bool found = false;
+        for (size_t i = 0; i < NUM_TESTS; i++) {
+            if (strcmp(TEST_TABLE[i].name, requested) == 0) {
+                found = true;
+                bool result = TEST_TABLE[i].fn();
+                stats.record(result, TEST_TABLE[i].name);
+                break;
+            }
+        }
+        if (!found) {
+            fprintf(stderr, "Unknown test: %s\n", requested);
+            fprintf(stderr, "Available tests:\n");
+            for (size_t i = 0; i < NUM_TESTS; i++) {
+                fprintf(stderr, "  %s\n", TEST_TABLE[i].name);
+            }
+            return 2;
+        }
+        stats.print_summary();
+        return stats.exit_code();
+    }
+
+    // Run all tests (default behavior)
     stats.record(test_geometric_dive_basic(), "geometric_dive_basic");
     stats.record(test_geometric_dive_clamping(), "geometric_dive_speed_clamping");
     stats.record(test_geometric_dive_angle_clamping(), "geometric_dive_angle_clamping");
@@ -727,8 +780,8 @@ int main(int argc, char** argv) {
     stats.record(test_edge_case_single_point(), "edge_case_single_point");
     stats.record(test_edge_case_zero_points(), "edge_case_zero_points");
     stats.record(test_large_num_points(), "large_num_points_stress");
-    
+
     stats.print_summary();
-    
+
     return stats.exit_code();
 }

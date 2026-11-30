@@ -66,7 +66,35 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/cuda/test_trajector
         src/cuda/test_trajectory_kernels.cu
     )
     target_link_libraries(test_trajectory_kernels PRIVATE trajectory_kernels)
-    add_test(NAME trajectory_kernels_test COMMAND test_trajectory_kernels)
+
+    # 12 개별 ctest 테스트 (각각 하나의 CUDA 커널 테스트 함수 실행, 종료 코드 0/1)
+    set(TRAJECTORY_KERNEL_TESTS
+        geometric_dive_basic
+        geometric_dive_speed_clamping
+        geometric_dive_angle_clamping
+        spiral_dive_basic
+        spiral_dive_velocity
+        sine_dive_basic
+        jink_trajectory_basic
+        lut_interpolate_basic
+        lut_interpolate_identity
+        edge_case_single_point
+        edge_case_zero_points
+        large_num_points_stress
+    )
+    foreach(test_name ${TRAJECTORY_KERNEL_TESTS})
+        add_test(NAME trajectory_kernels.${test_name}
+                 COMMAND test_trajectory_kernels ${test_name})
+        set_tests_properties(trajectory_kernels.${test_name} PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+        )
+    endforeach()
+
+    # 편의 집계: 12 개 테스트를 한 번에 실행
+    add_test(NAME trajectory_kernels_all COMMAND test_trajectory_kernels)
+    set_tests_properties(trajectory_kernels_all PROPERTIES
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+    )
 endif()
 
 # 패키지 설정
