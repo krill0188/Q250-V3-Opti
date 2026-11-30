@@ -151,6 +151,17 @@ aws ec2 stop-instances --instance-ids <INSTANCE_ID> --region us-east-1
 # https://github.com/<OWNER>/Q250-V3-Opti/settings/actions/runners
 ```
 
+## PR Blocking (Quality Gate Enforcement)
+
+The `main` branch is protected on GitHub and requires the **CI Summary (8 Phase 1 Quality Gates)** status check to pass (strict: branches must be up to date before merging). This means every PR is blocked on quality gate failures:
+
+- Any gate that **fails or is cancelled** → CI Summary fails → PR cannot be merged.
+- Gates **skipped** due to missing GPU/TensorRT (e.g. TensorRT gates on a runner without TensorRT) are allowed and do not block the PR — per T-01, skips are permitted when cloud hardware lacks the capability.
+- Gate 6 (cuda-build) runs on the g5.xlarge self-hosted runner with a real A10G GPU: if the runner has no GPU, the job fails immediately and blocks the PR, so cloud GPU validation is never silently skipped.
+
+Branch protection is managed via the GitHub REST API (`PUT /repos/{owner}/{repo}/branches/main/protection`) and can be viewed at:
+https://github.com/<OWNER>/Q250-V3-Opti/settings/branches
+
 ## Files Reference
 
 | File | Purpose |
