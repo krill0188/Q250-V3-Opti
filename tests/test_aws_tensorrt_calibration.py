@@ -86,8 +86,10 @@ def _has_real_tensorrt() -> bool:
     """
     try:
         import types
+
         import tensorrt as trt
-        return isinstance(trt, types.ModuleType) and hasattr(trt, 'Logger')
+
+        return isinstance(trt, types.ModuleType) and hasattr(trt, "Logger")
     except ImportError:
         return False
 
@@ -223,7 +225,9 @@ class TestAWSPercentileCalibrator:
         Skips if real TensorRT is not available (stub raises on instantiation).
         """
         if not _has_real_tensorrt():
-            pytest.skip("Real TensorRT not available - PercentileCalibrator stub raises on instantiation")
+            pytest.skip(
+                "Real TensorRT not available - PercentileCalibrator stub raises on instantiation"
+            )
 
         calib = PercentileCalibrator(
             calibration_data=calib_data_1000,
@@ -241,7 +245,9 @@ class TestAWSPercentileCalibrator:
     def test_percentile_clip_bounds(self, calib_data_1000):
         """_apply_percentile_clip clamps values within +/- threshold."""
         if not _has_real_tensorrt():
-            pytest.skip("Real TensorRT not available - PercentileCalibrator stub raises on instantiation")
+            pytest.skip(
+                "Real TensorRT not available - PercentileCalibrator stub raises on instantiation"
+            )
 
         calib = PercentileCalibrator(
             calibration_data=calib_data_1000,
@@ -259,7 +265,9 @@ class TestAWSPercentileCalibrator:
     def test_percentile_100_equals_max_abs(self):
         """percentile=100 should equal max(|data|) per channel."""
         if not _has_real_tensorrt():
-            pytest.skip("Real TensorRT not available - PercentileCalibrator stub raises on instantiation")
+            pytest.skip(
+                "Real TensorRT not available - PercentileCalibrator stub raises on instantiation"
+            )
 
         data = _make_calibration_data(100)
         abs_max = np.max(np.abs(data), axis=(0, 2, 3))
@@ -271,7 +279,9 @@ class TestAWSPercentileCalibrator:
     def test_percentile_invalid_raises(self):
         """Invalid percentile values raise ValueError."""
         if not _has_real_tensorrt():
-            pytest.skip("Real TensorRT not available - PercentileCalibrator stub raises on instantiation")
+            pytest.skip(
+                "Real TensorRT not available - PercentileCalibrator stub raises on instantiation"
+            )
 
         data = _make_calibration_data(100)
         with pytest.raises(ValueError, match="percentile must be in"):
