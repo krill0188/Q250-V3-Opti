@@ -202,7 +202,7 @@ jobs:
 
   tensorrt-fp16:
     name: "Gate 7: TensorRT FP16 Export & Validation"
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, cuda, g5]
     timeout-minutes: 30
     needs: cuda-build
     steps:
@@ -255,7 +255,7 @@ jobs:
 
   tensorrt-int8:
     name: "Gate 8: TensorRT INT8 Calibration Comparison (Entropy vs Percentile 99.9)"
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, cuda, g5]
     timeout-minutes: 45
     needs: cuda-build
     steps:
