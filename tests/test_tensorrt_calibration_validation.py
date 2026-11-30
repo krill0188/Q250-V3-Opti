@@ -63,6 +63,15 @@ def _install_mocks():
 
 _trt_mock, _cuda_mock = _install_mocks()
 
+# Ensure export_tensorrt is freshly imported with mocks in place.
+# If test_tensorrt_calibration.py was collected first, it may have already
+# imported export_tensorrt without mocks, locking in the stub PercentileCalibrator.
+import importlib
+import sys as _sys
+
+if "src.deployment.export_tensorrt" in _sys.modules:
+    del _sys.modules["src.deployment.export_tensorrt"]
+
 from src.deployment.export_tensorrt import (  # noqa: E402
     INT8Calibrator,
     PercentileCalibrator,

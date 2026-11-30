@@ -85,7 +85,7 @@ def verify_cpp_headers(gen_dir: Path) -> bool:
 
 
 def main() -> int:
-    gen_dir = Path("generated/mavlink/python")
+    gen_dir = Path("generated/mavlink")
     cpp_gen_dir = Path("generated/mavlink")
 
     py_ok = verify_python_messages(gen_dir)
