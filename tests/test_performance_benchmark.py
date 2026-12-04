@@ -19,11 +19,18 @@ Performance targets (from CUDA_BUILD_GUIDE.md):
 - LUT Interpolation: ~0.01ms CUDA vs ~0.3ms Python (30x speedup)
 """
 
+from pathlib import Path
+import sys
 import time
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
+
+# Make `trajectory_bindings` (in src/cuda) importable on CPU-only hosts
+# where the compiled .so is absent but the pure-Python fallback still runs.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "src" / "cuda"))
 
 from tests.conftest import (
     CALIBRATION_BATCH_SIZE,
