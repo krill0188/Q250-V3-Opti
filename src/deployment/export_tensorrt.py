@@ -6,6 +6,7 @@ INT8 Calibration + Optimization Profiles + Dynamic CUDA Graph 지원
 """
 
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import sys as _sys
@@ -34,6 +35,32 @@ elif _trt_module is not None:
     trt = _trt_module
 else:
     trt = None
+
+
+def _compute_network_hash(model_bytes: bytes) -> str:
+    """Compute a short SHA-256 hash of model bytes for cache versioning.
+
+    The hash binds the calibration cache to the exact ONNX model graph so
+    that any model change invalidates the cached calibration data.
+    """
+    return hashlib.sha256(model_bytes).hexdigest()[:16]
+
+
+def _compute_cache_version(
+    calib_method: str,
+    batch_size: int,
+    num_samples: int,
+    network_hash: str,
+) -> str:
+    """Build a deterministic cache version string.
+
+    Format: trt_calib_v1|{calib_method}|{batch_size}|{num_samples}|{network_hash}
+
+    Any change to the calibration method, batch size, sample count, or
+    underlying network produces a different version and invalidates the
+    existing calibration cache.
+    """
+    return f"trt_calib_v1|{calib_method}|{batch_size}|{num_samples}|{network_hash}"
 
 
 def export_to_onnx(
@@ -151,6 +178,22 @@ def build_tensorrt_engine(
         print(f"INT8 mode enabled (calibrator: {calib_method})")
 
         if calibration_data is not None:
+            # Cache version binds calibration to the ONNX model + calibration
+            # settings (calib_method, batch_size, sample count, network hash).
+            # Any change invalidates a stale calibration cache.
+            network_hash = "unknown"
+            try:
+                with open(onnx_path, "rb") as f:
+                    network_hash = _compute_network_hash(f.read())
+            except OSError:
+                print(f"WARNING: Could not hash ONNX model {onnx_path} for cache versioning")
+            cache_version = _compute_cache_version(
+                calib_method,
+                calib_batch_size,
+                int(calibration_data.shape[0]),
+                network_hash,
+            )
+
             if calib_method == "percentile":
                 calibrator = PercentileCalibrator(
                     calib_batches=calib_batches,
@@ -158,12 +201,14 @@ def build_tensorrt_engine(
                     percentile=calib_percentile,
                     calibration_data=calibration_data,
                     cache_file=calibration_cache or f"{engine_path}.calib",
+                    cache_version=cache_version,
                 )
             else:
                 calibrator = INT8Calibrator(
                     calibration_data,
                     cache_file=calibration_cache or f"{engine_path}.calib",
                     batch_size=calib_batch_size,
+                    cache_version=cache_version,
                 )
             config.int8_calibrator = calibrator
             print(
@@ -213,17 +258,22 @@ if _HAS_TENSORRT:
             calibration_data: np.ndarray,
             cache_file: str = "calibration.cache",
             batch_size: int = 8,
+            cache_version: Optional[str] = None,
         ):
             """
             Args:
                 calibration_data: (N, 1, 157, 40) 대표 데이터셋 (정규화된 float32)
                 cache_file: 캘리브레이션 캐시 파일 경로
                 batch_size: 캘리브레이션 배치 크기
+                cache_version: Cache version string (trt_calib_v1|...)
+                    binding calibration to network hash + settings.
+                    Stored in a sidecar file; a mismatch invalidates the cache.
             """
             trt.IInt8EntropyCalibrator2.__init__(self)
 
             self.cache_file = cache_file
             self.batch_size = batch_size
+            self.cache_version = cache_version
 
             # 데이터 정규화 확인 및 전처리
             self.data = calibration_data.astype(np.float32)
@@ -239,12 +289,18 @@ if _HAS_TENSORRT:
             self.device_input = None
             self._allocate_device_memory()
 
-            # 캐시 로드 시도
+            # 캐시 로드 시도 (버전 불일치 시 무효화 -> 재캘리브레이션)
             self.calibration_cache = None
             if os.path.exists(self.cache_file):
-                with open(self.cache_file, "rb") as f:
-                    self.calibration_cache = f.read()
-                print(f"Loaded calibration cache from {self.cache_file}")
+                if self.cache_version is not None and not self._cache_version_valid():
+                    print(
+                        "Calibration cache version mismatch, ignoring "
+                        f"{self.cache_file} (expected {self.cache_version})"
+                    )
+                else:
+                    with open(self.cache_file, "rb") as f:
+                        self.calibration_cache = f.read()
+                    print(f"Loaded calibration cache from {self.cache_file}")
 
         def _allocate_device_memory(self):
             """첫 배치 크기로 GPU 메모리 할당"""
@@ -252,6 +308,23 @@ if _HAS_TENSORRT:
 
             batch = self.data[: self.batch_size]
             self.device_input = cuda.mem_alloc(batch.nbytes)
+
+        def _cache_version_path(self) -> Optional[str]:
+            """Sidecar file recording the cache version for validity checks."""
+            if self.cache_file is None:
+                return None
+            return self.cache_file + ".version"
+
+        def _cache_version_valid(self) -> bool:
+            """Return True if the sidecar-recorded version matches the current one."""
+            version_path = self._cache_version_path()
+            if version_path is None or not os.path.exists(version_path):
+                return False
+            try:
+                recorded = Path(version_path).read_text(encoding="utf-8").strip()
+            except OSError:
+                return False
+            return recorded == self.cache_version
 
         def get_batch_size(self) -> int:
             return self.batch_size
@@ -279,6 +352,11 @@ if _HAS_TENSORRT:
             with open(self.cache_file, "wb") as f:
                 f.write(cache)
             print(f"Calibration cache saved to {self.cache_file}")
+            # Record the cache version so a later load can detect staleness
+            if self.cache_version is not None:
+                version_path = self._cache_version_path()
+                with open(version_path, "w", encoding="utf-8") as f:
+                    f.write(self.cache_version)
 
     class PercentileCalibrator(trt.IInt8MinMaxCalibrator):
         """INT8 MinMax Calibrator using percentile-based threshold for Audio Classification Models.
@@ -301,6 +379,7 @@ if _HAS_TENSORRT:
             calibration_data: Optional[np.ndarray] = None,
             cache_file: Optional[str] = None,
             batch_size: Optional[int] = None,  # backward-compat alias for calib_batch_size
+            cache_version: Optional[str] = None,
         ):
             """
             Args:
@@ -317,6 +396,9 @@ if _HAS_TENSORRT:
                 cache_file: Optional path to read/write the TensorRT calibration
                             cache. If None, no cache file is used.
                 batch_size: Deprecated alias for calib_batch_size (backward compat).
+                cache_version: Cache version string (trt_calib_v1|...)
+                    binding calibration to network hash + settings.
+                    Stored in a sidecar file; a mismatch invalidates the cache.
             """
             trt.IInt8MinMaxCalibrator.__init__(self)
 
@@ -335,6 +417,7 @@ if _HAS_TENSORRT:
             self.calib_batches = int(calib_batches)
             self.batch_size = int(calib_batch_size)
             self.cache_file = cache_file
+            self.cache_version = cache_version
             self._lock = __import__("threading").Lock()
 
             # ---- Calibration data ----
@@ -369,9 +452,32 @@ if _HAS_TENSORRT:
             # ---- Calibration cache ----
             self.calibration_cache = None
             if self.cache_file and os.path.exists(self.cache_file):
-                with open(self.cache_file, "rb") as f:
-                    self.calibration_cache = f.read()
-                print(f"Loaded calibration cache from {self.cache_file}")
+                if self.cache_version is not None and not self._cache_version_valid():
+                    print(
+                        "Calibration cache version mismatch, ignoring "
+                        f"{self.cache_file} (expected {self.cache_version})"
+                    )
+                else:
+                    with open(self.cache_file, "rb") as f:
+                        self.calibration_cache = f.read()
+                    print(f"Loaded calibration cache from {self.cache_file}")
+
+        def _cache_version_path(self) -> Optional[str]:
+            """Sidecar file recording the cache version for validity checks."""
+            if self.cache_file is None:
+                return None
+            return self.cache_file + ".version"
+
+        def _cache_version_valid(self) -> bool:
+            """Return True if the sidecar-recorded version matches the current one."""
+            version_path = self._cache_version_path()
+            if version_path is None or not os.path.exists(version_path):
+                return False
+            try:
+                recorded = Path(version_path).read_text(encoding="utf-8").strip()
+            except OSError:
+                return False
+            return recorded == self.cache_version
 
         # ------------------------------------------------------------------
         # Percentile threshold computation
@@ -477,6 +583,11 @@ if _HAS_TENSORRT:
                     with open(self.cache_file, "wb") as f:
                         f.write(cache)
                     print(f"Calibration cache saved to {self.cache_file}")
+                    # Record the cache version so a later load can detect staleness
+                    if self.cache_version is not None:
+                        version_path = self._cache_version_path()
+                        with open(version_path, "w", encoding="utf-8") as f:
+                            f.write(self.cache_version)
 
         # ------------------------------------------------------------------
         # Lifecycle / cleanup
@@ -519,9 +630,11 @@ elif _trt_module is not None:
             calibration_data: np.ndarray,
             cache_file: str = "calibration.cache",
             batch_size: int = 8,
+            cache_version: Optional[str] = None,
         ):
             self.cache_file = cache_file
             self.batch_size = batch_size
+            self.cache_version = cache_version
 
             self.data = calibration_data.astype(np.float32)
             if self.data.ndim == 3:
@@ -539,6 +652,21 @@ elif _trt_module is not None:
 
             batch = self.data[: self.batch_size]
             self.device_input = cuda.mem_alloc(batch.nbytes)
+
+        def _cache_version_path(self) -> Optional[str]:
+            """Sidecar file recording the cache version for validity checks."""
+            return self.cache_file + ".version"
+
+        def _cache_version_valid(self) -> bool:
+            """Return True if the sidecar-recorded version matches the current one."""
+            version_path = self._cache_version_path()
+            if not os.path.exists(version_path):
+                return False
+            try:
+                recorded = Path(version_path).read_text(encoding="utf-8").strip()
+            except OSError:
+                return False
+            return recorded == self.cache_version
 
         def get_batch_size(self) -> int:
             return self.batch_size
@@ -564,6 +692,11 @@ elif _trt_module is not None:
             with open(self.cache_file, "wb") as f:
                 f.write(cache)
             print(f"Calibration cache saved to {self.cache_file}")
+            # Record the cache version so a later load can detect staleness
+            if self.cache_version is not None:
+                version_path = self._cache_version_path()
+                with open(version_path, "w", encoding="utf-8") as f:
+                    f.write(self.cache_version)
 
     class PercentileCalibrator:
         """INT8 MinMax Calibrator using percentile-based threshold (TensorRT mocked).
@@ -581,6 +714,7 @@ elif _trt_module is not None:
             calibration_data: Optional[np.ndarray] = None,
             cache_file: Optional[str] = None,
             batch_size: Optional[int] = None,  # backward-compat alias for calib_batch_size
+            cache_version: Optional[str] = None,
         ):
             """
             Args:
@@ -591,6 +725,9 @@ elif _trt_module is not None:
                                 (N, 1, 157, 40) or (N, 157, 40).
                 cache_file: Optional path to read/write the TensorRT calibration cache.
                 batch_size: Deprecated alias for calib_batch_size (backward compat).
+                cache_version: Cache version string (trt_calib_v1|...)
+                    binding calibration to network hash + settings.
+                    Stored in a sidecar file; a mismatch invalidates the cache.
             """
             # Backward-compat: batch_size alias -> calib_batch_size
             if batch_size is not None:
@@ -607,6 +744,7 @@ elif _trt_module is not None:
             self.calib_batches = int(calib_batches)
             self.batch_size = int(calib_batch_size)
             self.cache_file = cache_file
+            self.cache_version = cache_version
             self._lock = __import__("threading").Lock()
 
             # ---- Calibration data ----
@@ -636,9 +774,32 @@ elif _trt_module is not None:
             # ---- Calibration cache ----
             self.calibration_cache = None
             if self.cache_file and os.path.exists(self.cache_file):
-                with open(self.cache_file, "rb") as f:
-                    self.calibration_cache = f.read()
-                print(f"Loaded calibration cache from {self.cache_file}")
+                if self.cache_version is not None and not self._cache_version_valid():
+                    print(
+                        "Calibration cache version mismatch, ignoring "
+                        f"{self.cache_file} (expected {self.cache_version})"
+                    )
+                else:
+                    with open(self.cache_file, "rb") as f:
+                        self.calibration_cache = f.read()
+                    print(f"Loaded calibration cache from {self.cache_file}")
+
+        def _cache_version_path(self) -> Optional[str]:
+            """Sidecar file recording the cache version for validity checks."""
+            if self.cache_file is None:
+                return None
+            return self.cache_file + ".version"
+
+        def _cache_version_valid(self) -> bool:
+            """Return True if the sidecar-recorded version matches the current one."""
+            version_path = self._cache_version_path()
+            if version_path is None or not os.path.exists(version_path):
+                return False
+            try:
+                recorded = Path(version_path).read_text(encoding="utf-8").strip()
+            except OSError:
+                return False
+            return recorded == self.cache_version
 
         def _compute_percentile_thresholds(self) -> np.ndarray:
             abs_data = np.abs(self.data)
@@ -701,6 +862,11 @@ elif _trt_module is not None:
                     with open(self.cache_file, "wb") as f:
                         f.write(cache)
                     print(f"Calibration cache saved to {self.cache_file}")
+                    # Record the cache version so a later load can detect staleness
+                    if self.cache_version is not None:
+                        version_path = self._cache_version_path()
+                        with open(version_path, "w", encoding="utf-8") as f:
+                            f.write(self.cache_version)
 
         def set_calibration_data(self, calibration_data: np.ndarray):
             with self._lock:
@@ -1101,6 +1267,6 @@ if __name__ == "__main__":
 # [x] CLI --calib_batches accepts positive int (default: 32)
 # [x] CLI --calib_batch_size accepts positive int (default: 32)
 # [x] Calibration loop uses calib_batches to limit number of batches consumed
-# [ ] Cache version differs between "entropy" and "percentile" methods
+# [x] Cache version differs between "entropy" and "percentile" methods
 # [ ] All existing tests pass (black, isort, pytest on non-GPU hosts)
 # [ ] Code formatted with black and isort
