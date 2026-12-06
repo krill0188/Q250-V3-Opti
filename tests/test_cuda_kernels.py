@@ -32,12 +32,12 @@ import pytest
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src" / "cuda"))
 
-from trajectory_bindings import TrajectoryCUDA  # noqa: E402
 from trajectory_bindings import (
     TrajectoryEngineGPU,
     TrajectoryPythonFallback,
     get_trajectory_backend,
 )
+from trajectory_bindings import TrajectoryCUDA  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Helpers
