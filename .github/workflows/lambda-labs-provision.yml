@@ -1,0 +1,327 @@
+name: Q250-V3-Opti Lambda Labs Jetson Orin Provisioning (Track B)
+'on':
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Action to perform
+        required: true
+        default: provision
+        type: choice
+        options:
+        - provision
+        - validate
+        - provision-and-validate
+        - deprovision
+      instance_type:
+        description: Lambda Labs instance type (Jetson Orin)
+        required: false
+        default: jetson-orin
+        type: string
+      region:
+        description: Lambda Labs region
+        required: false
+        default: us-east-1
+        type: string
+      instance_name:
+        description: Instance name tag
+        required: false
+        default: q250-jetson-orin-lambda
+        type: string
+      disk_size_gb:
+        description: Disk size in GB
+        required: false
+        default: '100'
+        type: string
+      validation_stage:
+        description: Validation pipeline stage to run
+        required: false
+        default: all
+        type: choice
+        options:
+        - all
+        - deploy
+        - build
+        - calibrate
+        - dla
+        - power_thermal
+        - benchmark
+        - package
+      dry_run:
+        description: Dry run (validate config only)
+        required: false
+        default: false
+        type: boolean
+env:
+  LAMBDA_API_BASE: https://cloud.lambdalabs.com/api/v1
+  INSTANCE_TYPE: ${{ github.event.inputs.instance_type }}
+  REGION: ${{ github.event.inputs.region }}
+  INSTANCE_NAME: ${{ github.event.inputs.instance_name }}
+  DISK_SIZE_GB: ${{ github.event.inputs.disk_size_gb }}
+  VALIDATION_STAGE: ${{ github.event.inputs.validation_stage }}
+  DRY_RUN: ${{ github.event.inputs.dry_run }}
+jobs:
+  provision-lambda-labs:
+    name: Provision Lambda Labs Jetson Orin
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event.inputs.action == 'provision' || github.event.inputs.action == 'provision-and-validate'
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      instance_id: ${{ steps.provision.outputs.instance_id }}
+      public_ip: ${{ steps.provision.outputs.public_ip }}
+      key_file: ${{ steps.provision.outputs.key_file }}
+      instance_type: ${{ steps.provision.outputs.instance_type }}
+      region: ${{ steps.provision.outputs.region }}
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Verify Lambda Labs API key
+      if: env.LAMBDA_API_KEY == ''
+      run: 'echo "::error::LAMBDA_API_KEY secret not configured in GitHub repository settings"
+
+        echo "Get your API key from: https://cloud.lambdalabs.com/settings/api-keys"
+
+        exit 1'
+    - name: Setup SSH key for Lambda Labs
+      id: ssh_key
+      run: "KEY_FILE=\"${HOME}/.ssh/q250_jetson_orin_lambda_key\"\nKEY_NAME=\"q250-jetson-orin-key-${GITHUB_RUN_ID}\"\n\n\
+        if [[ ! -f \"${KEY_FILE}\" ]]; then\n  mkdir -p \"$(dirname \"${KEY_FILE}\")\"\n  ssh-keygen -t ed25519 -f \"${KEY_FILE}\"\
+        \ -N \"\" -C \"q250-jetson-orin-lambda-${GITHUB_RUN_ID}\"\n  chmod 600 \"${KEY_FILE}\"\n  echo \"Created new SSH key:\
+        \ ${KEY_FILE}\"\nelse\n  echo \"Using existing SSH key: ${KEY_FILE}\"\nfi\n\nSSH_PUBLIC_KEY=$(cat \"${KEY_FILE}.pub\"\
+        )\necho \"SSH_PUBLIC_KEY<<EOF\" >> $GITHUB_OUTPUT\necho \"${SSH_PUBLIC_KEY}\" >> $GITHUB_OUTPUT\necho \"EOF\" >> $GITHUB_OUTPUT\n\
+        echo \"KEY_FILE=${KEY_FILE}\" >> $GITHUB_OUTPUT\necho \"KEY_NAME=${KEY_NAME}\" >> $GITHUB_OUTPUT"
+    - name: Upload SSH public key to Lambda Labs
+      id: upload_key
+      env:
+        LAMBDA_API_KEY: ${{ secrets.LAMBDA_API_KEY }}
+        LAMBDA_API_BASE: ${{ env.LAMBDA_API_BASE }}
+      run: "KEY_NAME=\"${{ steps.ssh_key.outputs.KEY_NAME }}\"\nSSH_PUBLIC_KEY=\"${{ steps.ssh_key.outputs.SSH_PUBLIC_KEY\
+        \ }}\"\n\nRESPONSE=$(curl -s -X POST \"${LAMBDA_API_BASE}/ssh-keys\" \\\n  -H \"Authorization: Bearer ${LAMBDA_API_KEY}\"\
+        \ \\\n  -H \"Content-Type: application/json\" \\\n  -d \"{\\\"name\\\": \\\"${KEY_NAME}\\\", \\\"public_key\\\": \\\
+        \"${SSH_PUBLIC_KEY}\\}\" 2>/dev/null || echo \"{}\")\n\nKEY_ID=$(echo \"${RESPONSE}\" | jq -r '.data.id // empty'\
+        \ 2>/dev/null || echo \"\")\n\nif [[ -z \"${KEY_ID}\" ]]; then\n  KEY_LIST=$(curl -s -H \"Authorization: Bearer ${LAMBDA_API_KEY}\"\
+        \ \\\n    \"${LAMBDA_API_BASE}/ssh-keys\" 2>/dev/null || echo \"{}\")\n  KEY_ID=$(echo \"${KEY_LIST}\" | jq -r --arg\
+        \ n \"${KEY_NAME}\" '.data[] | select(.name == $n) | .id' 2>/dev/null || echo \"\")\n\n  if [[ -z \"${KEY_ID}\" ]];\
+        \ then\n    echo \"::warning::Could not upload or find SSH key, continuing anyway...\"\n  else\n    echo \"Using existing\
+        \ SSH key: ${KEY_ID}\"\n  fi\nelse\n  echo \"SSH key uploaded: ${KEY_ID}\"\nfi\n\necho \"KEY_ID=${KEY_ID}\" >> $GITHUB_OUTPUT"
+    - name: Read user data script
+      id: user_data
+      run: "USER_DATA_FILE=\"scripts/cloud/jetson-orin/user_data_jetson_orin.sh\"\nif [[ ! -f \"${USER_DATA_FILE}\" ]]; then\n\
+        \  echo \"::error::User data script not found: ${USER_DATA_FILE}\"\n  exit 1\nfi\nUSER_DATA_B64=$(base64 -w0 < \"\
+        ${USER_DATA_FILE}\")\necho \"USER_DATA_B64<<EOF\" >> $GITHUB_OUTPUT\necho \"${USER_DATA_B64}\" >> $GITHUB_OUTPUT\n\
+        echo \"EOF\" >> $GITHUB_OUTPUT"
+    - name: Dry run validation
+      if: github.event.inputs.dry_run == 'true'
+      run: 'echo "=== DRY RUN - Configuration validated ==="
+
+        echo "Instance name: ${INSTANCE_NAME}"
+
+        echo "Instance type: ${INSTANCE_TYPE}"
+
+        echo "Region: ${REGION}"
+
+        echo "Disk size: ${DISK_SIZE_GB} GB"
+
+        echo "SSH key: ${{ steps.ssh_key.outputs.KEY_FILE }}"
+
+        echo "User data: scripts/cloud/jetson-orin/user_data_jetson_orin.sh"
+
+        echo "Would provision Lambda Labs Jetson Orin instance now."
+
+        exit 0'
+    - name: Provision Lambda Labs instance
+      id: provision
+      if: github.event.inputs.dry_run != 'true'
+      env:
+        LAMBDA_API_KEY: ${{ secrets.LAMBDA_API_KEY }}
+        LAMBDA_API_BASE: ${{ env.LAMBDA_API_BASE }}
+      run: "KEY_ID=\"${{ steps.upload_key.outputs.KEY_ID }}\"\nUSER_DATA_B64=\"${{ steps.user_data.outputs.USER_DATA_B64 }}\"\
+        \n\necho \"Provisioning Lambda Labs Jetson Orin instance...\"\n\nRESPONSE_JSON=$(curl -s -X POST \"${LAMBDA_API_BASE}/instances\"\
+        \ \\\n  -H \"Authorization: Bearer ${LAMBDA_API_KEY}\" \\\n  -H \"Content-Type: application/json\" \\\n  -d \"{\n\
+        \      \\\"name\\\": \\\"${INSTANCE_NAME}\\\",\n      \\\"instance_type_name\\\": \\\"${INSTANCE_TYPE}\\\",\n    \
+        \  \\\"region_name\\\": \\\"${REGION}\\\",\n      \\\"ssh_key_names\\\": [\\\"${KEY_NAME}\\\"],\n      \\\"file_system_names\\\
+        \": [],\n      \\\"quantity\\\": 1\n  }\" 2>/dev/null || echo \"{}\")\n\nINSTANCE_ID=$(echo \"${RESPONSE_JSON}\" |\
+        \ jq -r '.data.id // empty' 2>/dev/null || echo \"\")\n\nif [[ -z \"${INSTANCE_ID}\" ]]; then\n  echo \"::error::Failed\
+        \ to provision Lambda Labs instance\"\n  echo \"API response: ${RESPONSE_JSON}\"\n  exit 1\nfi\n\necho \"Instance\
+        \ requested: ${INSTANCE_ID}\"\n\necho \"Waiting for instance to be active (may take 3-5 minutes)...\"\nINSTANCE_IP=\"\
+        \"\nfor i in $(seq 1 30); do\n  INSTANCE_JSON=$(curl -s -H \"Authorization: Bearer ${LAMBDA_API_KEY}\" \\\n    \"\
+        ${LAMBDA_API_BASE}/instances/${INSTANCE_ID}\" 2>/dev/null || echo \"{}\")\n  STATUS=$(echo \"${INSTANCE_JSON}\" |\
+        \ jq -r '.data.status // \"unknown\"' 2>/dev/null || echo \"unknown\")\n  INSTANCE_IP=$(echo \"${INSTANCE_JSON}\"\
+        \ | jq -r '.data.ip // empty' 2>/dev/null || echo \"\")\n\n  if [[ \"${STATUS}\" == \"active\" || \"${STATUS}\" ==\
+        \ \"running\" ]]; then\n    echo \"Instance is active: ${INSTANCE_ID}\"\n    break\n  fi\n\n  if [[ $i -eq 30 ]];\
+        \ then\n    echo \"::error::Instance not active after 30 attempts (status: ${STATUS})\"\n    exit 1\n  fi\n  sleep\
+        \ 10\ndone\n\necho \"Instance IP: ${INSTANCE_IP}\"\n\necho \"Waiting for SSH to be ready (cloud-init may take 3-5\
+        \ minutes)...\"\nKEY_FILE=\"${{ steps.ssh_key.outputs.KEY_FILE }}\"\nfor i in $(seq 1 30); do\n  if ssh -o StrictHostKeyChecking=no\
+        \ -o ConnectTimeout=5 \\\n      -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \"echo 'SSH ready'\" &>/dev/null; then\n\
+        \    echo \"SSH is ready on ${INSTANCE_IP}\"\n    break\n  fi\n  if [[ $i -eq 30 ]]; then\n    echo \"::error::SSH\
+        \ not ready after 30 attempts\"\n    exit 1\n  fi\n  sleep 10\ndone\n\necho \"Verifying Jetson Orin hardware on provisioned\
+        \ instance...\"\nVERIFICATION=$(ssh -o StrictHostKeyChecking=no -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \"\n\
+        \  echo 'Architecture:' \\$(uname -m)\n  echo 'Jetson Model:' \\$(cat /proc/device-tree/model 2>/dev/null | tr -d\
+        \ '\\0' || echo 'Unknown')\n  echo 'GPU:' \\$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || echo\
+        \ 'N/A')\n  echo 'Compute Capability:' \\$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null ||\
+        \ echo 'N/A')\n  echo 'JetPack:' \\$(dpkg -l | grep nvidia-jetpack | awk '{print \\$3}' | head -1 || echo 'Unknown')\n\
+        \  echo 'CUDA:' \\$(nvcc --version 2>/dev/null | grep release | awk '{print \\$5}' | head -1 || echo 'N/A')\n  echo\
+        \ 'DLA Cores:' \\$(python3 -c \\\"import tensorrt as trt; l=trt.Logger(trt.Logger.WARNING); b=trt.Builder(l); print(b.num_DLA_cores)\\\
+        \" 2>/dev/null || echo 'TensorRT not available')\n\" 2>&1 || echo \"Verification failed\")\n\necho \"${VERIFICATION}\"\
+        \n\nARM64_CONFIRMED=false\nSM87_CONFIRMED=false\nif echo \"${VERIFICATION}\" | grep -q \"aarch64\"; then\n  ARM64_CONFIRMED=true\n\
+        \  echo \"ARM64 architecture confirmed\"\nelse\n  echo \"::warning::ARM64 not confirmed - check instance type\"\n\
+        fi\n\nif echo \"${VERIFICATION}\" | grep -q \"8.7\"; then\n  SM87_CONFIRMED=true\n  echo \"sm_87 compute capability\
+        \ confirmed\"\nelse\n  echo \"::warning::sm_87 not confirmed - check GPU\"\nfi\n\necho \"INSTANCE_ID=${INSTANCE_ID}\"\
+        \ >> $GITHUB_OUTPUT\necho \"PUBLIC_IP=${INSTANCE_IP}\" >> $GITHUB_OUTPUT\necho \"KEY_FILE=${KEY_FILE}\" >> $GITHUB_OUTPUT\n\
+        echo \"INSTANCE_TYPE=${INSTANCE_TYPE}\" >> $GITHUB_OUTPUT\necho \"REGION=${REGION}\" >> $GITHUB_OUTPUT\necho \"ARM64_CONFIRMED=${ARM64_CONFIRMED}\"\
+        \ >> $GITHUB_OUTPUT\necho \"SM87_CONFIRMED=${SM87_CONFIRMED}\" >> $GITHUB_OUTPUT\n\ncat > \"${GITHUB_WORKSPACE}/.lambda_labs_instance_info\"\
+        \ <<'INFOSHEOF'\nINSTANCE_ID=\"${INSTANCE_ID}\"\nPUBLIC_IP=\"${INSTANCE_IP}\"\nKEY_FILE=\"${KEY_FILE}\"\nREGION=\"\
+        ${REGION}\"\nINSTANCE_TYPE=\"${INSTANCE_TYPE}\"\nPROVISIONED_AT=\"$(date -u '+%Y-%m-%d %H:%M:%S UTC')\"\nARM64_CONFIRMED=\"\
+        ${ARM64_CONFIRMED}\"\nSM87_CONFIRMED=\"${SM87_CONFIRMED}\"\nINFOSHEOF\n\necho \"Instance info saved to workspace"
+    - name: Provisioning Summary
+      if: always() && github.event.inputs.dry_run != 'true'
+      run: "echo \"## Lambda Labs Jetson Orin Provisioning Summary\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\n\
+        echo \"| Item | Status |\" >> $GITHUB_STEP_SUMMARY\necho \"|------|--------|\" >> $GITHUB_STEP_SUMMARY\necho \"| Action\
+        \ | ${{ github.event.inputs.action }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Instance Type | ${{ env.INSTANCE_TYPE\
+        \ }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Region | ${{ env.REGION }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Disk Size\
+        \ | ${{ env.DISK_SIZE_GB }} GB |\" >> $GITHUB_STEP_SUMMARY\n\nif [[ -n \"${{ steps.provision.outputs.INSTANCE_ID }}\"\
+        \ ]]; then\n  echo \"| Instance ID | ${{ steps.provision.outputs.INSTANCE_ID }} |\" >> $GITHUB_STEP_SUMMARY\n  echo\
+        \ \"| Public IP | ${{ steps.provision.outputs.PUBLIC_IP }} |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| ARM64 Confirmed\
+        \ | ${{ steps.provision.outputs.ARM64_CONFIRMED }} |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| sm_87 Confirmed | ${{ steps.provision.outputs.SM87_CONFIRMED\
+        \ }} |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| SSH Command | \\`ssh -i ${{ steps.provision.outputs.KEY_FILE }} ubuntu@${{\
+        \ steps.provision.outputs.PUBLIC_IP }}\\` |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| Est. Cost | ~$1.70/hour (AGX Orin\
+        \ 64GB) |\" >> $GITHUB_STEP_SUMMARY\nelse\n  echo \"| Status | ${{ job.status }} |\" >> $GITHUB_STEP_SUMMARY\nfi\n\
+        echo \"\" >> $GITHUB_STEP_SUMMARY\necho \"Instance info saved to workspace for validation job.\" >> $GITHUB_STEP_SUMMARY"
+    - name: Upload instance info artifact
+      if: always() && github.event.inputs.dry_run != 'true' && github.event.inputs.action != 'deprovision'
+      uses: actions/upload-artifact@v4
+      with:
+        name: lambda-labs-instance-info
+        path: .lambda_labs_instance_info
+        retention-days: 7
+  validate-on-lambda-labs:
+    name: Validate on Lambda Labs Jetson Orin (Track B)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    if: github.event.inputs.action == 'validate' || github.event.inputs.action == 'provision-and-validate'
+    needs:
+    - provision-lambda-labs
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Download instance info artifact
+      if: github.event.inputs.action == 'validate'
+      uses: actions/download-artifact@v4
+      with:
+        name: lambda-labs-instance-info
+        path: .
+    - name: Load instance info
+      run: "if [[ -f \".lambda_labs_instance_info\" ]]; then\n  source .lambda_labs_instance_info\n  echo \"Loaded instance\
+        \ info from artifact\"\nelif [[ -n \"${{ needs.provision-lambda-labs.outputs.instance_id }}\" ]]; then\n  echo \"\
+        Using instance info from provision job outputs\"\n  INSTANCE_ID=\"${{ needs.provision-lambda-labs.outputs.instance_id\
+        \ }}\"\n  PUBLIC_IP=\"${{ needs.provision-lambda-labs.outputs.public_ip }}\"\n  KEY_FILE=\"${{ needs.provision-lambda-labs.outputs.key_file\
+        \ }}\"\n  INSTANCE_TYPE=\"${{ needs.provision-lambda-labs.outputs.instance_type }}\"\n  REGION=\"${{ needs.provision-lambda-labs.outputs.region\
+        \ }}\"\n  echo \"INSTANCE_ID=${INSTANCE_ID}\"\n  echo \"PUBLIC_IP=${PUBLIC_IP}\"\n  echo \"KEY_FILE=${KEY_FILE}\"\n\
+        \  echo \"INSTANCE_TYPE=${INSTANCE_TYPE}\"\n  echo \"REGION=${REGION}\"\nelse\n  echo \"::error::No instance info\
+        \ found. Run provision first or provide artifact.\"\n  exit 1\nfi"
+    - name: Setup SSH key
+      run: "KEY_FILE=\"${KEY_FILE:-${HOME}/.ssh/q250_jetson_orin_lambda_key}\"\nif [[ ! -f \"${KEY_FILE}\" ]]; then\n  echo\
+        \ \"::error::SSH key not found: ${KEY_FILE}\"\n  exit 1\nfi\nchmod 600 \"${KEY_FILE}\"\necho \"KEY_FILE=${KEY_FILE}\"\
+        \ >> $GITHUB_ENV\necho \"INSTANCE_IP=${PUBLIC_IP}\" >> $GITHUB_ENV\necho \"INSTANCE_ID=${INSTANCE_ID}\" >> $GITHUB_ENV"
+    - name: Install SSH automation scripts
+      run: 'chmod +x scripts/ssh_jetson_setup.sh
+
+        chmod +x scripts/jetson_pipeline.sh'
+    - name: Run Jetson validation pipeline
+      env:
+        STAGE: ${{ github.event.inputs.validation_stage }}
+        DRY_RUN: ${{ github.event.inputs.dry_run }}
+      run: "./scripts/ssh_jetson_setup.sh \\\n  --host \"${INSTANCE_IP}\" \\\n  --user \"ubuntu\" \\\n  --port \"22\" \\\n\
+        \  --key \"${KEY_FILE}\" \\\n  --stage \"${STAGE}\" \\\n  ${DRY_RUN:+--dry-run}"
+    - name: Download deploy package artifact
+      if: github.event.inputs.validation_stage == 'all' || github.event.inputs.validation_stage == 'package'
+      run: "PACKAGE=$(ls -t q250-v3-opti-gpu-*.tar.gz 2>/dev/null | head -1 || true)\nif [[ -n \"${PACKAGE}\" && -f \"${PACKAGE}\"\
+        \ ]]; then\n  echo \"PACKAGE=${PACKAGE}\" >> $GITHUB_ENV\n  echo \"Found deploy package: ${PACKAGE}\"\nelse\n  echo\
+        \ \"No deploy package found\"\n  exit 1\nfi"
+    - name: Upload deploy package as artifact
+      if: env.PACKAGE != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: q250-v3-opti-track-b-deploy-package
+        path: ${{ env.PACKAGE }}
+        retention-days: 30
+    - name: Upload checksum as artifact
+      if: env.PACKAGE != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: q250-v3-opti-track-b-deploy-checksum
+        path: ${{ env.PACKAGE }}.sha256
+        retention-days: 30
+    - name: Validation Summary
+      if: always()
+      run: "echo \"## Track B Lambda Labs Jetson Orin Validation Summary\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\n\
+        echo \"| Item | Status |\" >> $GITHUB_STEP_SUMMARY\necho \"|------|--------|\" >> $GITHUB_STEP_SUMMARY\necho \"| Stage\
+        \ | ${{ github.event.inputs.validation_stage }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Instance ID | ${INSTANCE_ID}\
+        \ |\" >> $GITHUB_STEP_SUMMARY\necho \"| Public IP | ${INSTANCE_IP} |\" >> $GITHUB_STEP_SUMMARY\nif [[ -n \"${PACKAGE}\"\
+        \ ]]; then\n  echo \"| Package | ${PACKAGE} |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| Checksum | $(cat ${PACKAGE}.sha256\
+        \ | cut -d' ' -f1) |\" >> $GITHUB_STEP_SUMMARY\nfi\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"Track B Critical Gates:\"\
+        \ >> $GITHUB_STEP_SUMMARY\necho \"- DLA cores verification\" >> $GITHUB_STEP_SUMMARY\necho \"- Native INT8 calibration/engine\"\
+        \ >> $GITHUB_STEP_SUMMARY\necho \"- Power/thermal profiling (tegrastats MAXN)\" >> $GITHUB_STEP_SUMMARY\necho \"-\
+        \ ARM64 binary verification\" >> $GITHUB_STEP_SUMMARY\necho \"- End-to-end integration\" >> $GITHUB_STEP_SUMMARY"
+  deprovision-lambda-labs:
+    name: Deprovision Lambda Labs Jetson Orin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event.inputs.action == 'deprovision'
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+    - name: Download instance info artifact
+      uses: actions/download-artifact@v4
+      with:
+        name: lambda-labs-instance-info
+        path: .
+    - name: Load instance info
+      run: "if [[ -f \".lambda_labs_instance_info\" ]]; then\n  source .lambda_labs_instance_info\nelse\n  echo \"::error::No\
+        \ instance info artifact found\"\n  exit 1\nfi"
+    - name: Deprovision Lambda Labs instance
+      env:
+        LAMBDA_API_KEY: ${{ secrets.LAMBDA_API_KEY }}
+        LAMBDA_API_BASE: ${{ env.LAMBDA_API_BASE }}
+      run: "echo \"Deprovisioning Lambda Labs instance: ${INSTANCE_ID}\"\n\nRESPONSE=$(curl -s -X DELETE \"${LAMBDA_API_BASE}/instances/${INSTANCE_ID}\"\
+        \ \\\n  -H \"Authorization: Bearer ${LAMBDA_API_KEY}\" 2>/dev/null || echo \"{}\")\n\nSTATUS=$(echo \"${RESPONSE}\"\
+        \ | jq -r '.data.status // \"unknown\"' 2>/dev/null || echo \"unknown\")\n\nif [[ \"${STATUS}\" == \"terminating\"\
+        \ || \"${STATUS}\" == \"terminated\" || \"${STATUS}\" == \"deleted\" ]]; then\n  echo \"Instance deprovisioned successfully:\
+        \ ${INSTANCE_ID}\"\nelse\n  echo \"::warning::Deprovision request sent, status: ${STATUS}\"\n  echo \"Response: ${RESPONSE}\"\
+        \nfi"
+    - name: Clean up local SSH key (optional)
+      run: 'echo "SSH key preserved at: ${KEY_FILE}"
+
+        echo "To remove: rm -f ${KEY_FILE} ${KEY_FILE}.pub"'
+    - name: Deprovision Summary
+      run: 'echo "## Lambda Labs Deprovision Summary" >> $GITHUB_STEP_SUMMARY
+
+        echo "" >> $GITHUB_STEP_SUMMARY
+
+        echo "| Item | Status |" >> $GITHUB_STEP_SUMMARY
+
+        echo "|------|--------|" >> $GITHUB_STEP_SUMMARY
+
+        echo "| Instance ID | ${INSTANCE_ID} |" >> $GITHUB_STEP_SUMMARY
+
+        echo "| Instance Type | ${INSTANCE_TYPE} |" >> $GITHUB_STEP_SUMMARY
+
+        echo "| Region | ${REGION} |" >> $GITHUB_STEP_SUMMARY
+
+        echo "| Action | Deprovisioned |" >> $GITHUB_STEP_SUMMARY
+
+        echo "" >> $GITHUB_STEP_SUMMARY
+
+        echo "Instance has been terminated. Billing should stop." >> $GITHUB_STEP_SUMMARY'

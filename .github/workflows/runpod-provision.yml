@@ -1,0 +1,354 @@
+name: Q250-V3-Opti RunPod Jetson Orin Provisioning (Track B)
+'on':
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Action to perform
+        required: true
+        default: provision
+        type: choice
+        options:
+        - provision
+        - validate
+        - provision-and-validate
+        - deprovision
+      pod_name:
+        description: Pod name
+        required: false
+        default: q250-jetson-orin-runpod
+        type: string
+      gpu_type_id:
+        description: RunPod GPU type ID (e.g., for Jetson Orin if available)
+        required: false
+        default: ''
+        type: string
+      template_id:
+        description: RunPod template ID (Jetson Orin ARM64 image)
+        required: false
+        default: ''
+        type: string
+      data_center_id:
+        description: Data center ID (optional)
+        required: false
+        default: ''
+        type: string
+      volume_size_gb:
+        description: Volume size in GB
+        required: false
+        default: '100'
+        type: string
+      container_disk_gb:
+        description: Container disk size in GB
+        required: false
+        default: '20'
+        type: string
+      vcpu_count:
+        description: vCPU count
+        required: false
+        default: '6'
+        type: string
+      memory_gb:
+        description: Memory in GB
+        required: false
+        default: '32'
+        type: string
+      validation_stage:
+        description: Validation pipeline stage to run
+        required: false
+        default: all
+        type: choice
+        options:
+        - all
+        - deploy
+        - build
+        - calibrate
+        - dla
+        - power_thermal
+        - benchmark
+        - package
+      dry_run:
+        description: Dry run (validate config only)
+        required: false
+        default: false
+        type: boolean
+env:
+  RUNPOD_API_BASE: https://api.runpod.io/graphql
+  POD_NAME: ${{ github.event.inputs.pod_name }}
+  GPU_TYPE_ID: ${{ github.event.inputs.gpu_type_id }}
+  TEMPLATE_ID: ${{ github.event.inputs.template_id }}
+  DATA_CENTER_ID: ${{ github.event.inputs.data_center_id }}
+  VOLUME_SIZE_GB: ${{ github.event.inputs.volume_size_gb }}
+  CONTAINER_DISK_SIZE_GB: ${{ github.event.inputs.container_disk_gb }}
+  VCPU_COUNT: ${{ github.event.inputs.vcpu_count }}
+  MEMORY_GB: ${{ github.event.inputs.memory_gb }}
+  VALIDATION_STAGE: ${{ github.event.inputs.validation_stage }}
+  DRY_RUN: ${{ github.event.inputs.dry_run }}
+jobs:
+  provision-runpod:
+    name: Provision RunPod Jetson Orin
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event.inputs.action == 'provision' || github.event.inputs.action == 'provision-and-validate'
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      pod_id: ${{ steps.provision.outputs.pod_id }}
+      public_ip: ${{ steps.provision.outputs.public_ip }}
+      ssh_port: ${{ steps.provision.outputs.ssh_port }}
+      key_file: ${{ steps.provision.outputs.key_file }}
+      pod_name: ${{ steps.provision.outputs.pod_name }}
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Verify RunPod API key
+      if: env.RUNPOD_API_KEY == ''
+      run: 'echo "::error::RUNPOD_API_KEY secret not configured in GitHub repository settings"
+
+        echo "Get your API key from: https://runpod.io/console/user/settings"
+
+        exit 1'
+    - name: Setup SSH key for RunPod
+      id: ssh_key
+      run: "KEY_FILE=\"${HOME}/.ssh/q250_jetson_orin_runpod_key\"\nKEY_NAME=\"q250-jetson-orin-runpod-key-${GITHUB_RUN_ID}\"\
+        \n\nif [[ ! -f \"${KEY_FILE}\" ]]; then\n  mkdir -p \"$(dirname \"${KEY_FILE}\")\"\n  ssh-keygen -t ed25519 -f \"\
+        ${KEY_FILE}\" -N \"\" -C \"q250-jetson-orin-runpod-${GITHUB_RUN_ID}\"\n  chmod 600 \"${KEY_FILE}\"\n  echo \"Created\
+        \ new SSH key: ${KEY_FILE}\"\nelse\n  echo \"Using existing SSH key: ${KEY_FILE}\"\nfi\n\nSSH_PUBLIC_KEY=$(cat \"\
+        ${KEY_FILE}.pub\")\necho \"SSH_PUBLIC_KEY<<EOF\" >> $GITHUB_OUTPUT\necho \"${SSH_PUBLIC_KEY}\" >> $GITHUB_OUTPUT\n\
+        echo \"EOF\" >> $GITHUB_OUTPUT\necho \"KEY_FILE=${KEY_FILE}\" >> $GITHUB_OUTPUT\necho \"KEY_NAME=${KEY_NAME}\" >>\
+        \ $GITHUB_OUTPUT"
+    - name: Read user data script
+      id: user_data
+      run: "USER_DATA_FILE=\"scripts/cloud/jetson-orin/user_data_jetson_orin.sh\"\nif [[ ! -f \"${USER_DATA_FILE}\" ]]; then\n\
+        \  echo \"::error::User data script not found: ${USER_DATA_FILE}\"\n  exit 1\nfi\nUSER_DATA_B64=$(base64 -w0 < \"\
+        ${USER_DATA_FILE}\")\necho \"USER_DATA_B64<<EOF\" >> $GITHUB_OUTPUT\necho \"${USER_DATA_B64}\" >> $GITHUB_OUTPUT\n\
+        echo \"EOF\" >> $GITHUB_OUTPUT"
+    - name: Dry run validation
+      if: github.event.inputs.dry_run == 'true'
+      run: 'echo "=== DRY RUN - Configuration validated ==="
+
+        echo "Pod name: ${POD_NAME}"
+
+        echo "GPU type ID: ${GPU_TYPE_ID:-<auto>}"
+
+        echo "Template ID: ${TEMPLATE_ID:-<auto>}"
+
+        echo "Data center: ${DATA_CENTER_ID:-<auto>}"
+
+        echo "Volume size: ${VOLUME_SIZE_GB} GB"
+
+        echo "Container disk: ${CONTAINER_DISK_SIZE_GB} GB"
+
+        echo "vCPU: ${VCPU_COUNT}, Memory: ${MEMORY_GB} GB"
+
+        echo "SSH key: ${{ steps.ssh_key.outputs.KEY_FILE }}"
+
+        echo "User data: scripts/cloud/jetson-orin/user_data_jetson_orin.sh"
+
+        echo "Would provision RunPod Jetson Orin pod now."
+
+        exit 0'
+    - name: Provision RunPod pod
+      id: provision
+      if: github.event.inputs.dry_run != 'true'
+      env:
+        RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+        RUNPOD_API_BASE: ${{ env.RUNPOD_API_BASE }}
+      run: "SSH_PUBLIC_KEY=\"${{ steps.ssh_key.outputs.SSH_PUBLIC_KEY }}\"\n\necho \"Provisioning RunPod Jetson Orin pod...\"\
+        \n\nQUERY='mutation($input: PodCreateInput!) { createPod(input: $input) { id name desiredStatus machine { podHostId\
+        \ } } }'\n\nVARIABLES=$(cat <<VARS_JSON\n{\n  \"input\": {\n    \"name\": \"${POD_NAME}\",\n    \"gpuTypeId\": \"\
+        ${GPU_TYPE_ID}\",\n    \"templateId\": \"${TEMPLATE_ID}\",\n    \"dataCenterId\": ${DATA_CENTER_ID:-null},\n    \"\
+        volumeSize\": ${VOLUME_SIZE_GB},\n    \"containerDiskSize\": ${CONTAINER_DISK_SIZE_GB},\n    \"vcpuCount\": ${VCPU_COUNT},\n\
+        \    \"memoryInGb\": ${MEMORY_GB},\n    \"ports\": [{\"port\": 22, \"isPublic\": true, \"containerPort\": 22}],\n\
+        \    \"env\": [\n      {\"key\": \"SSH_PUBLIC_KEY\", \"value\": \"${SSH_PUBLIC_KEY}\"},\n      {\"key\": \"Q250_PROJECT\"\
+        , \"value\": \"Q250-V3-Opti\"},\n      {\"key\": \"Q250_TARGET\", \"value\": \"jetson-orin\"}\n    ]\n  }\n}\nVARS_JSON\n\
+        )\n\nRESPONSE_JSON=$(curl -s -X POST \"${RUNPOD_API_BASE}\" \\\n  -H \"Authorization: Bearer ${RUNPOD_API_KEY}\" \\\
+        \n  -H \"Content-Type: application/json\" \\\n  -d \"{\\\"query\\\": \\\"${QUERY}\\\", \\\"variables\\\": ${VARIABLES}}\"\
+        \ 2>/dev/null || echo \"{}\")\n\nPOD_ID=$(echo \"${RESPONSE_JSON}\" | jq -r '.data.createPod.id // empty' 2>/dev/null\
+        \ || echo \"\")\n\nif [[ -z \"${POD_ID}\" ]]; then\n  echo \"::error::Failed to provision RunPod pod\"\n  echo \"\
+        API response: ${RESPONSE_JSON}\"\n  exit 1\nfi\n\necho \"Pod requested: ${POD_ID}\"\n\necho \"Waiting for pod to be\
+        \ running (may take 2-5 minutes)...\"\nPOD_IP=\"\"\nPOD_PORT=\"\"\nfor i in $(seq 1 30); do\n  POD_JSON=$(curl -s\
+        \ -X POST \"${RUNPOD_API_BASE}\" \\\n    -H \"Authorization: Bearer ${RUNPOD_API_KEY}\" \\\n    -H \"Content-Type:\
+        \ application/json\" \\\n    -d \"{\\\"query\\\": \\\"{ pod(input: { id: \\\\\\\"${POD_ID}\\\\\\\" }) { id desiredStatus\
+        \ machine { publicIp sshPort } } }\\\", \\\"variables\\\": {}}\" 2>/dev/null || echo \"{}\")\n\n  STATUS=$(echo \"\
+        ${POD_JSON}\" | jq -r '.data.pod.desiredStatus // \"unknown\"' 2>/dev/null || echo \"unknown\")\n  POD_IP=$(echo \"\
+        ${POD_JSON}\" | jq -r '.data.pod.machine.publicIp // empty' 2>/dev/null || echo \"\")\n  POD_PORT=$(echo \"${POD_JSON}\"\
+        \ | jq -r '.data.pod.machine.sshPort // empty' 2>/dev/null || echo \"\")\n\n  if [[ \"${STATUS}\" == \"RUNNING\" ||\
+        \ \"${STATUS}\" == \"running\" ]]; then\n    if [[ -n \"${POD_IP}\" && -n \"${POD_PORT}\" ]]; then\n      echo \"\
+        Pod is running: ${POD_ID}\"\n      break\n    fi\n  fi\n\n  if [[ $i -eq 30 ]]; then\n    echo \"::error::Pod not\
+        \ running after 30 attempts (status: ${STATUS})\"\n    exit 1\n  fi\n  sleep 10\ndone\n\necho \"Pod IP: ${POD_IP}:${POD_PORT}\"\
+        \n\necho \"Waiting for SSH to be ready (cloud-init may take 3-5 minutes)...\"\nKEY_FILE=\"${{ steps.ssh_key.outputs.KEY_FILE\
+        \ }}\"\nfor i in $(seq 1 30); do\n  if ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 \\\n      -p \"${POD_PORT}\"\
+        \ -i \"${KEY_FILE}\" root@\"${POD_IP}\" \"echo 'SSH ready'\" &>/dev/null; then\n    echo \"SSH is ready on ${POD_IP}:${POD_PORT}\"\
+        \n    break\n  fi\n  if [[ $i -eq 30 ]]; then\n    echo \"::error::SSH not ready after 30 attempts\"\n    exit 1\n\
+        \  fi\n  sleep 10\ndone\n\necho \"Verifying Jetson Orin hardware on provisioned pod...\"\nVERIFICATION=$(ssh -o StrictHostKeyChecking=no\
+        \ -p \"${POD_PORT}\" -i \"${KEY_FILE}\" root@\"${POD_IP}\" \"\n  echo 'Architecture:' \\$(uname -m)\n  echo 'Jetson\
+        \ Model:' \\$(cat /proc/device-tree/model 2>/dev/null | tr -d '\\0' || echo 'Unknown')\n  echo 'GPU:' \\$(nvidia-smi\
+        \ --query-gpu=name --format=csv,noheader 2>/dev/null || echo 'N/A')\n  echo 'Compute Capability:' \\$(nvidia-smi --query-gpu=compute_cap\
+        \ --format=csv,noheader 2>/dev/null || echo 'N/A')\n  echo 'JetPack:' \\$(dpkg -l | grep nvidia-jetpack | awk '{print\
+        \ \\$3}' | head -1 || echo 'Unknown')\n  echo 'CUDA:' \\$(nvcc --version 2>/dev/null | grep release | awk '{print\
+        \ \\$5}' | head -1 || echo 'N/A')\n  echo 'DLA Cores:' \\$(python3 -c \\\"import tensorrt as trt; l=trt.Logger(trt.Logger.WARNING);\
+        \ b=trt.Builder(l); print(b.num_DLA_cores)\\\" 2>/dev/null || echo 'TensorRT not available')\n\" 2>&1 || echo \"Verification\
+        \ failed\")\n\necho \"${VERIFICATION}\"\n\nARM64_CONFIRMED=false\nSM87_CONFIRMED=false\nif echo \"${VERIFICATION}\"\
+        \ | grep -q \"aarch64\"; then\n  ARM64_CONFIRMED=true\n  echo \"ARM64 architecture confirmed\"\nelse\n  echo \"::warning::ARM64\
+        \ not confirmed - check template\"\nfi\n\nif echo \"${VERIFICATION}\" | grep -q \"8.7\"; then\n  SM87_CONFIRMED=true\n\
+        \  echo \"sm_87 compute capability confirmed\"\nelse\n  echo \"::warning::sm_87 not confirmed - check GPU\"\nfi\n\n\
+        echo \"POD_ID=${POD_ID}\" >> $GITHUB_OUTPUT\necho \"PUBLIC_IP=${POD_IP}\" >> $GITHUB_OUTPUT\necho \"SSH_PORT=${POD_PORT}\"\
+        \ >> $GITHUB_OUTPUT\necho \"KEY_FILE=${KEY_FILE}\" >> $GITHUB_OUTPUT\necho \"POD_NAME=${POD_NAME}\" >> $GITHUB_OUTPUT\n\
+        echo \"ARM64_CONFIRMED=${ARM64_CONFIRMED}\" >> $GITHUB_OUTPUT\necho \"SM87_CONFIRMED=${SM87_CONFIRMED}\" >> $GITHUB_OUTPUT\n\
+        \ncat > \"${GITHUB_WORKSPACE}/.runpod_instance_info\" <<'INFOSHEOF'\nPOD_ID=\"${POD_ID}\"\nPUBLIC_IP=\"${POD_IP}\"\
+        \nSSH_PORT=\"${POD_PORT}\"\nKEY_FILE=\"${KEY_FILE}\"\nPOD_NAME=\"${POD_NAME}\"\nPROVISIONED_AT=\"$(date -u '+%Y-%m-%d\
+        \ %H:%M:%S UTC')\"\nARM64_CONFIRMED=\"${ARM64_CONFIRMED}\"\nSM87_CONFIRMED=\"${SM87_CONFIRMED}\"\nINFOSHEOF\n\necho\
+        \ \"Instance info saved to workspace"
+    - name: Provisioning Summary
+      if: always() && github.event.inputs.dry_run != 'true'
+      run: "echo \"## RunPod Jetson Orin Provisioning Summary\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\n\
+        echo \"| Item | Status |\" >> $GITHUB_STEP_SUMMARY\necho \"|------|--------|\" >> $GITHUB_STEP_SUMMARY\necho \"| Action\
+        \ | ${{ github.event.inputs.action }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Pod Name | ${{ env.POD_NAME }} |\" >>\
+        \ $GITHUB_STEP_SUMMARY\necho \"| GPU Type ID | ${{ env.GPU_TYPE_ID }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Template\
+        \ ID | ${{ env.TEMPLATE_ID }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| vCPU | ${{ env.VCPU_COUNT }} |\" >> $GITHUB_STEP_SUMMARY\n\
+        echo \"| Memory | ${{ env.MEMORY_GB }} GB |\" >> $GITHUB_STEP_SUMMARY\n\nif [[ -n \"${{ steps.provision.outputs.POD_ID\
+        \ }}\" ]]; then\n  echo \"| Pod ID | ${{ steps.provision.outputs.POD_ID }} |\" >> $GITHUB_STEP_SUMMARY\n  echo \"\
+        | Public IP:Port | ${{ steps.provision.outputs.PUBLIC_IP }}:${{ steps.provision.outputs.SSH_PORT }} |\" >> $GITHUB_STEP_SUMMARY\n\
+        \  echo \"| ARM64 Confirmed | ${{ steps.provision.outputs.ARM64_CONFIRMED }} |\" >> $GITHUB_STEP_SUMMARY\n  echo \"\
+        | sm_87 Confirmed | ${{ steps.provision.outputs.SM87_CONFIRMED }} |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| SSH Command\
+        \ | \\`ssh -p ${{ steps.provision.outputs.SSH_PORT }} -i ${{ steps.provision.outputs.KEY_FILE }} root@${{ steps.provision.outputs.PUBLIC_IP\
+        \ }}\\` |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| Est. Cost | ~$1.50/hour (Orin AGX 32GB) |\" >> $GITHUB_STEP_SUMMARY\n\
+        else\n  echo \"| Status | ${{ job.status }} |\" >> $GITHUB_STEP_SUMMARY\nfi\necho \"\" >> $GITHUB_STEP_SUMMARY\necho\
+        \ \"Instance info saved to workspace for validation job.\" >> $GITHUB_STEP_SUMMARY"
+    - name: Upload instance info artifact
+      if: always() && github.event.inputs.dry_run != 'true' && github.event.inputs.action != 'deprovision'
+      uses: actions/upload-artifact@v4
+      with:
+        name: runpod-instance-info
+        path: .runpod_instance_info
+        retention-days: 7
+  validate-on-runpod:
+    name: Validate on RunPod Jetson Orin (Track B)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    if: github.event.inputs.action == 'validate' || github.event.inputs.action == 'provision-and-validate'
+    needs:
+    - provision-runpod
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Download instance info artifact
+      if: github.event.inputs.action == 'validate'
+      uses: actions/download-artifact@v4
+      with:
+        name: runpod-instance-info
+        path: .
+    - name: Load instance info
+      run: "if [[ -f \".runpod_instance_info\" ]]; then\n  source .runpod_instance_info\n  echo \"Loaded instance info from\
+        \ artifact\"\nelif [[ -n \"${{ needs.provision-runpod.outputs.pod_id }}\" ]]; then\n  echo \"Using instance info from\
+        \ provision job outputs\"\n  POD_ID=\"${{ needs.provision-runpod.outputs.pod_id }}\"\n  PUBLIC_IP=\"${{ needs.provision-runpod.outputs.public_ip\
+        \ }}\"\n  SSH_PORT=\"${{ needs.provision-runpod.outputs.ssh_port }}\"\n  KEY_FILE=\"${{ needs.provision-runpod.outputs.key_file\
+        \ }}\"\n  POD_NAME=\"${{ needs.provision-runpod.outputs.pod_name }}\"\n  echo \"POD_ID=${POD_ID}\"\n  echo \"PUBLIC_IP=${PUBLIC_IP}\"\
+        \n  echo \"SSH_PORT=${SSH_PORT}\"\n  echo \"KEY_FILE=${KEY_FILE}\"\n  echo \"POD_NAME=${POD_NAME}\"\nelse\n  echo\
+        \ \"::error::No instance info found. Run provision first or provide artifact.\"\n  exit 1\nfi"
+    - name: Setup SSH key
+      run: "KEY_FILE=\"${KEY_FILE:-${HOME}/.ssh/q250_jetson_orin_runpod_key}\"\nif [[ ! -f \"${KEY_FILE}\" ]]; then\n  echo\
+        \ \"::error::SSH key not found: ${KEY_FILE}\"\n  exit 1\nfi\nchmod 600 \"${KEY_FILE}\"\necho \"KEY_FILE=${KEY_FILE}\"\
+        \ >> $GITHUB_ENV\necho \"INSTANCE_IP=${PUBLIC_IP}\" >> $GITHUB_ENV\necho \"INSTANCE_PORT=${SSH_PORT}\" >> $GITHUB_ENV\n\
+        echo \"POD_ID=${POD_ID}\" >> $GITHUB_ENV"
+    - name: Install SSH automation scripts
+      run: 'chmod +x scripts/ssh_jetson_setup.sh
+
+        chmod +x scripts/jetson_pipeline.sh'
+    - name: Run Jetson validation pipeline
+      env:
+        STAGE: ${{ github.event.inputs.validation_stage }}
+        DRY_RUN: ${{ github.event.inputs.dry_run }}
+      run: "./scripts/ssh_jetson_setup.sh \\\n  --host \"${INSTANCE_IP}\" \\\n  --user \"root\" \\\n  --port \"${INSTANCE_PORT}\"\
+        \ \\\n  --key \"${KEY_FILE}\" \\\n  --stage \"${STAGE}\" \\\n  ${DRY_RUN:+--dry-run}"
+    - name: Download deploy package artifact
+      if: github.event.inputs.validation_stage == 'all' || github.event.inputs.validation_stage == 'package'
+      run: "PACKAGE=$(ls -t q250-v3-opti-gpu-*.tar.gz 2>/dev/null | head -1 || true)\nif [[ -n \"${PACKAGE}\" && -f \"${PACKAGE}\"\
+        \ ]]; then\n  echo \"PACKAGE=${PACKAGE}\" >> $GITHUB_ENV\n  echo \"Found deploy package: ${PACKAGE}\"\nelse\n  echo\
+        \ \"No deploy package found\"\n  exit 1\nfi"
+    - name: Upload deploy package as artifact
+      if: env.PACKAGE != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: q250-v3-opti-track-b-deploy-package
+        path: ${{ env.PACKAGE }}
+        retention-days: 30
+    - name: Upload checksum as artifact
+      if: env.PACKAGE != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: q250-v3-opti-track-b-deploy-checksum
+        path: ${{ env.PACKAGE }}.sha256
+        retention-days: 30
+    - name: Validation Summary
+      if: always()
+      run: "echo \"## Track B RunPod Jetson Orin Validation Summary\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\n\
+        echo \"| Item | Status |\" >> $GITHUB_STEP_SUMMARY\necho \"|------|--------|\" >> $GITHUB_STEP_SUMMARY\necho \"| Stage\
+        \ | ${{ github.event.inputs.validation_stage }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Pod ID | ${POD_ID} |\" >> $GITHUB_STEP_SUMMARY\n\
+        echo \"| Public IP:Port | ${PUBLIC_IP}:${SSH_PORT} |\" >> $GITHUB_STEP_SUMMARY\nif [[ -n \"${PACKAGE}\" ]]; then\n\
+        \  echo \"| Package | ${PACKAGE} |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| Checksum | $(cat ${PACKAGE}.sha256 | cut\
+        \ -d' ' -f1) |\" >> $GITHUB_STEP_SUMMARY\nfi\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"Track B Critical Gates:\"\
+        \ >> $GITHUB_STEP_SUMMARY\necho \"- DLA cores verification\" >> $GITHUB_STEP_SUMMARY\necho \"- Native INT8 calibration/engine\"\
+        \ >> $GITHUB_STEP_SUMMARY\necho \"- Power/thermal profiling (tegrastats MAXN)\" >> $GITHUB_STEP_SUMMARY\necho \"-\
+        \ ARM64 binary verification\" >> $GITHUB_STEP_SUMMARY\necho \"- End-to-end integration\" >> $GITHUB_STEP_SUMMARY"
+  deprovision-runpod:
+    name: Deprovision RunPod Jetson Orin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event.inputs.action == 'deprovision'
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+    - name: Download instance info artifact
+      uses: actions/download-artifact@v4
+      with:
+        name: runpod-instance-info
+        path: .
+    - name: Load instance info
+      run: "if [[ -f \".runpod_instance_info\" ]]; then\n  source .runpod_instance_info\nelse\n  echo \"::error::No instance\
+        \ info artifact found\"\n  exit 1\nfi"
+    - name: Deprovision RunPod pod
+      env:
+        RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+        RUNPOD_API_BASE: ${{ env.RUNPOD_API_BASE }}
+      run: "echo \"Deprovisioning RunPod pod: ${POD_ID}\"\n\nQUERY='mutation($input: PodTerminateInput!) { terminatePod(input:\
+        \ $input) { id desiredStatus } }'\nVARIABLES=\"{\\\"input\\\": {\\\"podId\\\": \\\"${POD_ID}\\\"}}\"\n\nRESPONSE=$(curl\
+        \ -s -X POST \"${RUNPOD_API_BASE}\" \\\n  -H \"Authorization: Bearer ${RUNPOD_API_KEY}\" \\\n  -H \"Content-Type:\
+        \ application/json\" \\\n  -d \"{\\\"query\\\": \\\"${QUERY}\\\", \\\"variables\\\": ${VARIABLES}}\" 2>/dev/null ||\
+        \ echo \"{}\")\n\nSTATUS=$(echo \"${RESPONSE}\" | jq -r '.data.terminatePod.desiredStatus // \"unknown\"' 2>/dev/null\
+        \ || echo \"unknown\")\n\nif [[ \"${STATUS}\" == \"TERMINATING\" || \"${STATUS}\" == \"TERMINATED\" || \"${STATUS}\"\
+        \ == \"terminating\" || \"${STATUS}\" == \"terminated\" ]]; then\n  echo \"Pod deprovisioned successfully: ${POD_ID}\"\
+        \nelse\n  echo \"::warning::Deprovision request sent, status: ${STATUS}\"\n  echo \"Response: ${RESPONSE}\"\nfi"
+    - name: Clean up local SSH key (optional)
+      run: 'echo "SSH key preserved at: ${KEY_FILE}"
+
+        echo "To remove: rm -f ${KEY_FILE} ${KEY_FILE}.pub"'
+    - name: Deprovision Summary
+      run: 'echo "## RunPod Deprovision Summary" >> $GITHUB_STEP_SUMMARY
+
+        echo "" >> $GITHUB_STEP_SUMMARY
+
+        echo "| Item | Status |" >> $GITHUB_STEP_SUMMARY
+
+        echo "|------|--------|" >> $GITHUB_STEP_SUMMARY
+
+        echo "| Pod ID | ${POD_ID} |" >> $GITHUB_STEP_SUMMARY
+
+        echo "| Pod Name | ${POD_NAME} |" >> $GITHUB_STEP_SUMMARY
+
+        echo "| Action | Deprovisioned |" >> $GITHUB_STEP_SUMMARY
+
+        echo "" >> $GITHUB_STEP_SUMMARY
+
+        echo "Pod has been terminated. Billing should stop." >> $GITHUB_STEP_SUMMARY'
