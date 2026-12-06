@@ -6,8 +6,12 @@
 set -euo pipefail
 
 # --- Configuration -----------------------------------------------------------
+# ⚠️ IMPORTANT: Lambda Labs does NOT currently offer Jetson Orin (ARM64) instances.
+# This script is kept for reference and for provisioning x86_64 GPU instances (A100, H100).
+# For Track B Jetson Orin (ARM64 sm_87) validation, use RunPod instead:
+#   ./scripts/cloud/jetson-orin/provision_runpod.sh --template-id <jetson-orin-template>
 INSTANCE_NAME="${INSTANCE_NAME:-q250-jetson-orin-lambda}"
-INSTANCE_TYPE="${INSTANCE_TYPE:-jetson-orin}"   # Lambda Labs Jetson Orin type
+INSTANCE_TYPE="${INSTANCE_TYPE:-gpu_1x_a100}"   # Lambda Labs x86_64 GPU type (Jetson Orin NOT available)
 REGION="${REGION:-us-east-1}"
 DISK_SIZE_GB="${DISK_SIZE_GB:-100}"
 SSH_KEY_NAME="${SSH_KEY_NAME:-q250-jetson-orin-key}"
@@ -26,12 +30,15 @@ usage() {
     cat <<EOF
 Usage: $0 [OPTIONS]
 
-Provision Lambda Labs cloud Jetson Orin instance for Q250-V3-Opti
-Track B Target Characteristic DoD validation.
+Provision Lambda Labs cloud instance for Q250-V3-Opti.
+⚠️ NOTE: Lambda Labs does NOT offer Jetson Orin (ARM64) instances.
+   This script provisions x86_64 GPU instances (A100, H100, A10G, A10).
+   For Track B Jetson Orin (ARM64 sm_87) validation, use RunPod:
+     ./scripts/cloud/jetson-orin/provision_runpod.sh --template-id <jetson-orin-template>
 
 OPTIONS:
     --region REGION       Lambda Labs region (default: us-east-1)
-    --instance-type TYPE  Instance type (default: jetson-orin)
+    --instance-type TYPE  Instance type (default: gpu_1x_a100)
     --disk-size SIZE      Disk size in GB (default: 100)
     --ssh-key-name NAME   SSH key pair name (default: q250-jetson-orin-key)
     --instance-name NAME  Instance Name tag (default: q250-jetson-orin-lambda)
@@ -44,17 +51,16 @@ ENV VARS:
     REGION, INSTANCE_TYPE, DISK_SIZE_GB, SSH_KEY_NAME, INSTANCE_NAME
 
 EXAMPLES:
-    $0                                        # Provision with defaults
+    $0                                        # Provision A100 with defaults
     $0 --dry-run                              # Validate only
-    $0 --instance-type jetson-orin-nx         # Jetson Orin NX variant
+    $0 --instance-type gpu_1x_h100            # H100 instance
+    $0 --instance-type gpu_1x_a10g            # A10G instance (Track A compatible)
 
 NOTES:
-    - Lambda Labs offers x86_64 GPU instances by default. Jetson Orin
-      (ARM64) availability varies by region. Check instance types via:
-        curl -H "Authorization: Bearer ***" \
-             https://cloud.lambdalabs.com/api/v1/instance-types
+    - Lambda Labs offers x86_64 GPU instances. Jetson Orin (ARM64) is NOT available.
     - Track B requires Jetson Orin (sm_87) for DLA, power/thermal,
-      and ARM64 native validation.
+      and ARM64 native validation - use RunPod or Seeed Studio instead.
+    - Track A validation on AWS g5.xlarge (A10G, sm_86) can use Lambda Labs A10G.
 EOF
 }
 
@@ -114,10 +120,10 @@ TYPE_AVAILABLE=$(echo "${INSTANCE_TYPES_JSON}" | jq -r --arg t "${INSTANCE_TYPE}
 
 if [[ -z "${TYPE_AVAILABLE}" ]]; then
     log_warn "Instance type '${INSTANCE_TYPE}' not found in Lambda Labs catalog"
-    log_info "Available instance types:"
+    log_info "Available Lambda Labs instance types (x86_64 GPUs only):"
     echo "${INSTANCE_TYPES_JSON}" | jq -r '.data[] | .name' 2>/dev/null || true
-    log_warn "Jetson Orin (ARM64) may not be available on Lambda Labs in all regions."
-    log_warn "Consider RunPod or Seeed Studio for Jetson Orin rental."
+    log_warn "Jetson Orin (ARM64) is NOT available on Lambda Labs."
+    log_warn "For Track B Jetson Orin validation, use RunPod or Seeed Studio."
 fi
 
 # --- Create or import SSH key pair -------------------------------------------
