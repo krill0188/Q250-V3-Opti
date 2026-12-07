@@ -2,8 +2,9 @@ name: Q250-V3-Opti Lambda Labs Jetson Orin Provisioning (Track B)
 
 # ⚠️ IMPORTANT: Lambda Labs does NOT currently offer Jetson Orin (ARM64) instances.
 # This workflow is kept for reference and for provisioning x86_64 GPU instances (A100, H100).
-# For Track B Jetson Orin (ARM64 sm_87) validation, use the RunPod workflow instead:
-# .github/workflows/runpod-provision.yml
+# For Track B Jetson Orin (ARM64 sm_87) validation, use the CloudJetson workflow instead:
+# .github/workflows/cloudjetson-provision.yml
+# CloudJetson provides real Jetson AGX Orin 64GB at ~$1.70/hr with full SSH/VNC access.
 
 on:
   workflow_dispatch:

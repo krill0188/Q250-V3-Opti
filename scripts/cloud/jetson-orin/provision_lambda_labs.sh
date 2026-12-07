@@ -3,13 +3,13 @@
 # Q250-V3-Opti: Lambda Labs Cloud Jetson Orin Provisioning (Track B)
 # Target Characteristic DoD: DLA, power/thermal, ARM64 native validation
 # =============================================================================
-set -euo pipefail
-
-# --- Configuration -----------------------------------------------------------
 # ⚠️ IMPORTANT: Lambda Labs does NOT currently offer Jetson Orin (ARM64) instances.
 # This script is kept for reference and for provisioning x86_64 GPU instances (A100, H100).
-# For Track B Jetson Orin (ARM64 sm_87) validation, use RunPod instead:
-#   ./scripts/cloud/jetson-orin/provision_runpod.sh --template-id <jetson-orin-template>
+# For Track B Jetson Orin (ARM64 sm_87) validation, use CloudJetson instead:
+#   ./scripts/cloud/jetson-orin/provision_cloudjetson.sh
+# CloudJetson provides real Jetson AGX Orin 64GB at ~$1.70/hr with full SSH/VNC access.
+# =============================================================================
+set -euo pipefail
 INSTANCE_NAME="${INSTANCE_NAME:-q250-jetson-orin-lambda}"
 INSTANCE_TYPE="${INSTANCE_TYPE:-gpu_1x_a100}"   # Lambda Labs x86_64 GPU type (Jetson Orin NOT available)
 REGION="${REGION:-us-east-1}"
@@ -59,7 +59,8 @@ EXAMPLES:
 NOTES:
     - Lambda Labs offers x86_64 GPU instances. Jetson Orin (ARM64) is NOT available.
     - Track B requires Jetson Orin (sm_87) for DLA, power/thermal,
-      and ARM64 native validation - use RunPod or Seeed Studio instead.
+      and ARM64 native validation - use CloudJetson (cloudjetson.com) instead.
+    - CloudJetson provides real Jetson AGX Orin 64GB at ~$1.70/hr with SSH access.
     - Track A validation on AWS g5.xlarge (A10G, sm_86) can use Lambda Labs A10G.
 EOF
 }
@@ -79,7 +80,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # --- Pre-flight checks -------------------------------------------------------
-log_info "Q250-V3-Opti Lambda Labs Jetson Orin Provisioning (Track B)"
+log_info "Q250-V3-Opti Lambda Labs x86_64 GPU Provisioning (Track B reference)"
 log_info "Region: ${REGION}"
 log_info "Instance type: ${INSTANCE_TYPE}"
 log_info "Disk size: ${DISK_SIZE_GB} GB"
@@ -231,25 +232,26 @@ done
 # --- Summary -----------------------------------------------------------------
 echo ""
 echo "============================================================="
-echo "  Lambda Labs Jetson Orin Instance Provisioned (Track B)"
+echo "  Lambda Labs x86_64 GPU Instance Provisioned (Track B reference)"
 echo "============================================================="
 echo "  Instance ID:   ${INSTANCE_ID}"
 echo "  Instance Type: ${INSTANCE_TYPE}"
 echo "  Region:        ${REGION}"
 echo "  Public IP:     ${INSTANCE_IP}"
 echo "  SSH:           ssh -i ${SSH_KEY_FILE} ubuntu@${INSTANCE_IP}"
-echo "  Region:        ${REGION}"
+echo ""
+echo "  NOTE: This is an x86_64 GPU instance (A100/H100/A10G/A10)."
+echo "  For Jetson Orin (ARM64 sm_87) Track B validation, use CloudJetson."
 echo ""
 echo "  Next steps:"
 echo "  1. SSH in: ssh -i ${SSH_KEY_FILE} ubuntu@${INSTANCE_IP}"
-echo "  2. Verify Jetson Orin: nvidia-smi && uname -m (expect aarch64)"
-echo "  3. Run Target Characteristic DoD:"
-echo "     ./scripts/cloud/jetson-orin/validate_target_characteristic_dod.sh"
+echo "  2. Verify x86_64 GPU: nvidia-smi && uname -m (expect x86_64)"
+echo "  3. For Jetson Orin Track B, provision CloudJetson instead."
 echo "============================================================="
 
 # Save instance info for downstream tasks
 cat > "/tmp/q250_jetson_orin_lambda_info.sh" <<EOF
-export Q250_JETSON_ORIN_PROVIDER="lambda_labs"
+export Q250_JETSON_ORIN_PROVIDER="lambda_labs_x86_64"
 export Q250_JETSON_ORIN_INSTANCE_ID="${INSTANCE_ID}"
 export Q250_JETSON_ORIN_PUBLIC_IP="${INSTANCE_IP}"
 export Q250_JETSON_ORIN_KEY_FILE="${SSH_KEY_FILE}"

@@ -3,6 +3,10 @@
 # Q250-V3-Opti: RunPod Cloud Jetson Orin Provisioning (Track B)
 # Target Characteristic DoD: DLA, power/thermal, ARM64 native validation
 # =============================================================================
+# ⚠️ IMPORTANT: RunPod does NOT offer Jetson Orin (ARM64) instances.
+# RunPod offers x86_64 datacenter GPUs (A100, H100, RTX, etc.) only.
+# For Track B Jetson Orin (ARM64 sm_87), use CloudJetson: cloudjetson.com
+# =============================================================================
 set -euo pipefail
 
 # --- Configuration -----------------------------------------------------------
@@ -60,14 +64,11 @@ EXAMPLES:
     $0 --template-id <jetson-orin-template-id>  # Use Jetson Orin template
 
 NOTES:
-    - RunPod offers GPU cloud instances via GraphQL API.
-    - Jetson Orin (ARM64) availability depends on RunPod's community templates
-      and data center offerings. Search for Jetson Orin-compatible templates:
-        curl -X POST https://api.runpod.io/graphql \
-             -H "Authorization: Bearer ***" \
-             -d '{"query": "{ templates { id name description } }"}'
-    - Track B requires Jetson Orin (sm_87) for DLA, power/thermal,
-      and ARM64 native validation.
+    - RunPod offers GPU cloud instances via GraphQL API (x86_64 only).
+    - RunPod does NOT offer Jetson Orin (ARM64) instances.
+    - For Jetson Orin (sm_87) Track B validation, use CloudJetson: https://cloudjetson.com
+    - CloudJetson provides real Jetson AGX Orin 64GB at ~$1.70/hr with SSH access.
+    - This script is kept for reference and x86_64 GPU provisioning.
 EOF
 }
 
