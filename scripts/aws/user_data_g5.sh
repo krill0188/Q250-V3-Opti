@@ -3,6 +3,7 @@
 # Q250-V3-Opti: g5.xlarge cloud-init User Data
 # Runs on first boot of the AWS g5.xlarge (A10G, sm_86) instance
 # Installs CUDA toolkit, TensorRT, Python deps, clones project, builds kernels
+# Retrieves secrets from AWS Secrets Manager at runtime via IAM Instance Profile
 # =============================================================================
 set -euo pipefail
 
@@ -13,6 +14,12 @@ echo "Q250-V3-Opti g5.xlarge Setup Started: $(date -u)"
 echo "============================================================"
 
 log() { echo "[g5-setup] $*"; }
+
+# --- Configuration -----------------------------------------------------------
+SECRETS_PREFIX="${SECRETS_PREFIX:-hermes/g5xlarge}"
+AWS_CREDENTIALS_SECRET="${SECRETS_PREFIX}/aws-credentials"
+GITHUB_PAT_SECRET="${SECRETS_PREFIX}/github-pat"
+AWS_REGION="${AWS_REGION:-us-east-1}"
 
 # --- Wait for network --------------------------------------------------------
 log "Waiting for network..."
@@ -26,6 +33,37 @@ for i in $(seq 1 30); do
     fi
     sleep 5
 done
+
+# --- Install AWS CLI v2 (if not present) -------------------------------------
+if ! command -v aws &>/dev/null; then
+    log "Installing AWS CLI v2..."
+    curl -s "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "/tmp/awscliv2.zip"
+    unzip -q /tmp/awscliv2.zip -d /tmp/awscli
+    /tmp/awscli/aws/install
+    rm -rf /tmp/awscliv2.zip /tmp/awscli
+fi
+
+# --- Retrieve GitHub PAT from Secrets Manager --------------------------------
+log "Retrieving GitHub PAT from Secrets Manager..."
+GITHUB_PAT_JSON=$(aws secretsmanager get-secret-value \
+    --secret-id "${GITHUB_PAT_SECRET}" \
+    --region "${AWS_REGION}" \
+    --query 'SecretString' --output text 2>/dev/null || true)
+
+if [[ -z "${GITHUB_PAT_JSON}" || "${GITHUB_PAT_JSON}" == "None" ]]; then
+    log "WARNING: Could not retrieve GitHub PAT from Secrets Manager"
+    log "GitHub operations requiring authentication may fail"
+    GITHUB_PAT=""
+else
+    GITHUB_PAT=$(echo "${GITHUB_PAT_JSON}" | jq -r '.pat // empty')
+    if [[ -z "${GITHUB_PAT}" ]]; then
+        log "WARNING: GitHub PAT secret exists but 'pat' field is empty"
+        GITHUB_PAT=""
+    else
+        log "GitHub PAT retrieved successfully"
+        export GITHUB_PAT
+    fi
+fi
 
 # --- System update -----------------------------------------------------------
 log "Updating system packages..."
@@ -50,7 +88,8 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y \
     python3-venv \
     python3-dev \
     pciutils \
-    vim
+    vim \
+    jq
 
 # --- Install NVIDIA CUDA Toolkit (Ubuntu 22.04, CUDA 12.x) -------------------
 log "Installing NVIDIA CUDA Toolkit..."
@@ -86,8 +125,13 @@ pip install numpy torch torchvision onnx onnxruntime pycuda tensorrt || \
 log "Cloning Q250-V3-Opti project..."
 PROJECT_DIR="/home/ubuntu/Q250-V3-Opti"
 if [[ ! -d "${PROJECT_DIR}" ]]; then
-    git clone https://github.com/krill0188/Q250-V3-Opti.git "${PROJECT_DIR}" 2>/dev/null || \
-        log "Git clone failed - project may need to be copied manually"
+    if [[ -n "${GITHUB_PAT}" ]]; then
+        git clone "https://${GITHUB_PAT}@github.com/krill0188/Q250-V3-Opti.git" "${PROJECT_DIR}" 2>/dev/null || \
+            log "Git clone with PAT failed - project may need to be copied manually"
+    else
+        git clone https://github.com/krill0188/Q250-V3-Opti.git "${PROJECT_DIR}" 2>/dev/null || \
+            log "Git clone failed - project may need to be copied manually"
+    fi
 fi
 
 if [[ -d "${PROJECT_DIR}" ]]; then

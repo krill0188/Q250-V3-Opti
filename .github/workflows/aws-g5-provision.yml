@@ -1,0 +1,453 @@
+name: Q250-V3-Opti AWS g5.xlarge Provisioning
+
+# Provisions g5.xlarge spot instance using GitHub Actions OIDC + AWS Secrets Manager
+# No hardcoded credentials; uses IAM role assumption and secret retrieval at runtime
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Action to perform
+        required: true
+        default: provision
+        type: choice
+        options:
+        - provision
+        - validate-secrets
+        - deprovision
+      region:
+        description: AWS region
+        required: false
+        default: 'us-east-1'
+        type: string
+      spot_price:
+        description: Max spot price USD/hour
+        required: false
+        default: '0.50'
+        type: string
+      instance_name:
+        description: EC2 instance Name tag
+        required: false
+        default: 'q250-g5-functional-dod'
+        type: string
+      dry_run:
+        description: Dry run (validate config only)
+        required: false
+        default: false
+        type: boolean
+
+env:
+  AWS_REGION: ${{ github.event.inputs.region }}
+  SECRETS_PREFIX: hermes/g5xlarge
+  IAM_INSTANCE_PROFILE: q250-v3-opti-prod-g5-instance-profile
+  GITHUB_REPO_OWNER: krill0188
+  GITHUB_REPO_NAME: Q250-V3-Opti
+
+permissions:
+  id-token: write      # Required for OIDC authentication
+  contents: read       # Required for checkout
+  actions: read        # Required for runner registration token
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Validate Secrets (fail fast if missing or malformed)
+  # ---------------------------------------------------------------------------
+  validate-secrets:
+    name: Validate AWS Secrets Manager Secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event.inputs.action == 'validate-secrets' || github.event.inputs.action == 'provision'
+    outputs:
+      aws_creds_valid: ${{ steps.validate.outputs.aws_creds_valid }}
+      github_pat_valid: ${{ steps.validate.outputs.github_pat_valid }}
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Configure AWS credentials via OIDC
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/q250-v3-opti-prod-github-actions-role
+        aws-region: ${{ env.AWS_REGION }}
+        role-session-name: GitHubActions-ProvisionG5-${{ github.run_id }}
+
+    - name: Validate AWS credentials secret
+      id: validate
+      run: |
+        echo "Validating secrets in AWS Secrets Manager..."
+        
+        # Check AWS credentials secret exists and has correct structure
+        AWS_CREDS_JSON=$(aws secretsmanager get-secret-value \
+          --secret-id "${{ env.SECRETS_PREFIX }}/aws-credentials" \
+          --region "${{ env.AWS_REGION }}" \
+          --query 'SecretString' --output text 2>/dev/null || echo "")
+        
+        if [[ -z "$AWS_CREDS_JSON" || "$AWS_CREDS_JSON" == "None" ]]; then
+          echo "::error::AWS credentials secret not found or empty"
+          echo "aws_creds_valid=false" >> $GITHUB_OUTPUT
+          exit 1
+        fi
+        
+        if ! echo "$AWS_CREDS_JSON" | jq -e '.access_key_id and .secret_access_key and .region' &>/dev/null; then
+          echo "::error::AWS credentials secret malformed (missing access_key_id, secret_access_key, or region)"
+          echo "aws_creds_valid=false" >> $GITHUB_OUTPUT
+          exit 1
+        fi
+        
+        # Validate key formats
+        ACCESS_KEY=$(echo "$AWS_CREDS_JSON" | jq -r '.access_key_id')
+        if [[ ! "$ACCESS_KEY" =~ ^(AKIA|AROA|ARQA|ASIA)[A-Z0-9]{16}$ ]]; then
+          echo "::warning::AWS Access Key ID format unexpected"
+        fi
+        
+        SECRET_KEY=$(echo "$AWS_CREDS_JSON" | jq -r '.secret_access_key')
+        if [[ ! "$SECRET_KEY" =~ ^[A-Za-z0-9/+=]{40}$ ]]; then
+          echo "::warning::AWS Secret Access Key format unexpected"
+        fi
+        
+        echo "aws_creds_valid=true" >> $GITHUB_OUTPUT
+        echo "✓ AWS credentials secret valid"
+
+        # Check GitHub PAT secret exists and has correct structure
+        GITHUB_PAT_JSON=$(aws secretsmanager get-secret-value \
+          --secret-id "${{ env.SECRETS_PREFIX }}/github-pat" \
+          --region "${{ env.AWS_REGION }}" \
+          --query 'SecretString' --output text 2>/dev/null || echo "")
+        
+        if [[ -z "$GITHUB_PAT_JSON" || "$GITHUB_PAT_JSON" == "None" ]]; then
+          echo "::error::GitHub PAT secret not found or empty"
+          echo "github_pat_valid=false" >> $GITHUB_OUTPUT
+          exit 1
+        fi
+        
+        if ! echo "$GITHUB_PAT_JSON" | jq -e '.pat and .scope' &>/dev/null; then
+          echo "::error::GitHub PAT secret malformed (missing pat or scope)"
+          echo "github_pat_valid=false" >> $GITHUB_OUTPUT
+          exit 1
+        fi
+        
+        PAT=$(echo "$GITHUB_PAT_JSON" | jq -r '.pat')
+        if [[ ! "$PAT" =~ ^ghp_[A-Za-z0-9]{36}$ ]] && [[ ! "$PAT" =~ ^github_pat_[A-Za-z0-9_]{82}$ ]]; then
+          echo "::warning::GitHub PAT format unexpected"
+        fi
+        
+        SCOPE=$(echo "$GITHUB_PAT_JSON" | jq -r '.scope')
+        echo "github_pat_valid=true" >> $GITHUB_OUTPUT
+        echo "✓ GitHub PAT secret valid (scope: $SCOPE)"
+
+    - name: Validation Summary
+      if: always()
+      run: |
+        echo "## Secrets Validation Summary" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "| Secret | Status |" >> $GITHUB_STEP_SUMMARY
+        echo "|--------|--------|" >> $GITHUB_STEP_SUMMARY
+        echo "| ${{ env.SECRETS_PREFIX }}/aws-credentials | ${{ steps.validate.outputs.aws_creds_valid }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| ${{ env.SECRETS_PREFIX }}/github-pat | ${{ steps.validate.outputs.github_pat_valid }} |" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        if [[ "${{ steps.validate.outputs.aws_creds_valid }}" == "true" && "${{ steps.validate.outputs.github_pat_valid }}" == "true" ]]; then
+          echo "✅ All secrets valid - ready for provisioning" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "❌ Some secrets invalid - fix before provisioning" >> $GITHUB_STEP_SUMMARY
+        fi
+
+  # ---------------------------------------------------------------------------
+  # Provision g5.xlarge Spot Instance
+  # ---------------------------------------------------------------------------
+  provision-g5:
+    name: Provision AWS g5.xlarge Spot Instance
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event.inputs.action == 'provision'
+    needs: validate-secrets
+    permissions:
+      id-token: write
+      contents: read
+    outputs:
+      instance_id: ${{ steps.provision.outputs.instance_id }}
+      public_ip: ${{ steps.provision.outputs.public_ip }}
+      key_file: ${{ steps.provision.outputs.key_file }}
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Configure AWS credentials via OIDC
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/q250-v3-opti-prod-github-actions-role
+        aws-region: ${{ env.AWS_REGION }}
+        role-session-name: GitHubActions-ProvisionG5-${{ github.run_id }}
+
+    - name: Verify IAM Instance Profile exists
+      run: |
+        if aws iam get-instance-profile --instance-profile-name "${{ env.IAM_INSTANCE_PROFILE }}" --region "${{ env.AWS_REGION }}" &>/dev/null; then
+          echo "✓ IAM Instance Profile exists: ${{ env.IAM_INSTANCE_PROFILE }}"
+        else
+          echo "::error::IAM Instance Profile not found: ${{ env.IAM_INSTANCE_PROFILE }}"
+          exit 1
+        fi
+
+    - name: Create or import EC2 key pair
+      id: keypair
+      run: |
+        KEY_NAME="q250-g5-key"
+        KEY_MATERIAL_FILE="${HOME}/.ssh/q250_g5_key.pem"
+        
+        if ! aws ec2 describe-key-pairs --region "${{ env.AWS_REGION }}" --key-names "${KEY_NAME}" &>/dev/null; then
+          echo "Creating key pair: ${KEY_NAME}"
+          mkdir -p "$(dirname "${KEY_MATERIAL_FILE}")"
+          aws ec2 create-key-pair \
+            --region "${{ env.AWS_REGION }}" \
+            --key-name "${KEY_NAME}" \
+            --key-type rsa \
+            --query 'KeyMaterial' --output text > "${KEY_MATERIAL_FILE}"
+          chmod 600 "${KEY_MATERIAL_FILE}"
+          echo "✓ Key pair created: ${KEY_MATERIAL_FILE}"
+        else
+          echo "✓ Key pair already exists: ${KEY_NAME}"
+        fi
+        
+        echo "KEY_NAME=${KEY_NAME}" >> $GITHUB_OUTPUT
+        echo "KEY_FILE=${KEY_MATERIAL_FILE}" >> $GITHUB_OUTPUT
+
+    - name: Create or get security group
+      id: sg
+      run: |
+        SG_NAME="q250-g5-sg"
+        SG_ID=$(aws ec2 describe-security-groups \
+          --region "${{ env.AWS_REGION }}" \
+          --filters "Name=group-name,Values=${SG_NAME}" \
+          --query 'SecurityGroups[0].GroupId' --output text 2>/dev/null || true)
+        
+        if [[ -z "$SG_ID" || "$SG_ID" == "None" ]]; then
+          echo "Creating security group: ${SG_NAME}"
+          SG_ID=$(aws ec2 create-security-group \
+            --region "${{ env.AWS_REGION }}" \
+            --group-name "${SG_NAME}" \
+            --description "Q250-V3-Opti g5.xlarge Functional DoD" \
+            --query 'GroupId' --output text)
+          
+          # Allow SSH
+          aws ec2 authorize-security-group-ingress \
+            --region "${{ env.AWS_REGION }}" \
+            --group-id "${SG_ID}" \
+            --protocol tcp --port 22 --cidr 0.0.0.0/0 &>/dev/null || true
+          
+          echo "✓ Security group created: ${SG_ID}"
+        else
+          echo "✓ Security group already exists: ${SG_ID}"
+        fi
+        
+        echo "SG_ID=${SG_ID}" >> $GITHUB_OUTPUT
+
+    - name: Find Ubuntu 22.04 AMI
+      id: ami
+      run: |
+        AMI_ID=$(aws ec2 describe-images \
+          --region "${{ env.AWS_REGION }}" \
+          --owners "amazon" \
+          --filters "Name=name,Values=ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*" "Name=state,Values=available" \
+          --query 'sort_by(Images, &CreationDate)[-1].ImageId' \
+          --output text 2>/dev/null)
+        
+        if [[ -z "$AMI_ID" || "$AMI_ID" == "None" ]]; then
+          echo "::error::Could not find Ubuntu 22.04 AMI in ${{ env.AWS_REGION }}"
+          exit 1
+        fi
+        
+        echo "✓ AMI: ${AMI_ID}"
+        echo "AMI_ID=${AMI_ID}" >> $GITHUB_OUTPUT
+
+    - name: Read and encode user data
+      id: userdata
+      run: |
+        USER_DATA_FILE="scripts/aws/user_data_g5.sh"
+        if [[ ! -f "${USER_DATA_FILE}" ]]; then
+          echo "::error::User data script not found: ${USER_DATA_FILE}"
+          exit 1
+        fi
+        USER_DATA_B64=$(base64 -w0 < "${USER_DATA_FILE}")
+        echo "USER_DATA_B64<<EOF" >> $GITHUB_OUTPUT
+        echo "${USER_DATA_B64}" >> $GITHUB_OUTPUT
+        echo "EOF" >> $GITHUB_OUTPUT
+
+    - name: Dry run validation
+      if: github.event.inputs.dry_run == 'true'
+      run: |
+        echo "=== DRY RUN - Configuration validated ==="
+        echo "Region: ${{ env.AWS_REGION }}"
+        echo "Instance type: g5.xlarge (A10G, sm_86)"
+        echo "Spot max price: $${{ github.event.inputs.spot_price }}/hr"
+        echo "Instance name: ${{ github.event.inputs.instance_name }}"
+        echo "AMI: ${{ steps.ami.outputs.AMI_ID }}"
+        echo "Key pair: ${{ steps.keypair.outputs.KEY_NAME }}"
+        echo "Security group: ${{ steps.sg.outputs.SG_ID }}"
+        echo "IAM Instance Profile: ${{ env.IAM_INSTANCE_PROFILE }}"
+        echo "User data: scripts/aws/user_data_g5.sh"
+        echo "Secrets prefix: ${{ env.SECRETS_PREFIX }}"
+        echo "Would provision spot instance now."
+        exit 0
+
+    - name: Request g5.xlarge spot instance
+      id: provision
+      if: github.event.inputs.dry_run != 'true'
+      run: |
+        echo "Requesting g5.xlarge spot instance..."
+        RUN_INSTANCES_JSON=$(aws ec2 run-instances \
+          --region "${{ env.AWS_REGION }}" \
+          --image-id "${{ steps.ami.outputs.AMI_ID }}" \
+          --instance-type "g5.xlarge" \
+          --key-name "${{ steps.keypair.outputs.KEY_NAME }}" \
+          --security-group-ids "${{ steps.sg.outputs.SG_ID }}" \
+          --iam-instance-profile "Name=${{ env.IAM_INSTANCE_PROFILE }}" \
+          --instance-market-options '{"MarketType": "spot", "SpotOptions": {"MaxPrice": "${{ github.event.inputs.spot_price }}", "SpotInstanceType": "one-time"}}' \
+          --user-data "${{ steps.userdata.outputs.USER_DATA_B64 }}" \
+          --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=${{ github.event.inputs.instance_name }},{Key=Project,Value=Q250-V3-Opti},{Key=Purpose,Value=Functional-DoD},{Key=GPU,Value=A10G},{Key=Arch,Value=sm_86}]" \
+          --count 1 \
+          --query 'Instances[0]' \
+          --output json)
+        
+        if [[ -z "$RUN_INSTANCES_JSON" ]]; then
+          echo "::error::Failed to request spot instance"
+          exit 1
+        fi
+        
+        INSTANCE_ID=$(echo "$RUN_INSTANCES_JSON" | jq -r '.InstanceId')
+        echo "Instance requested: ${INSTANCE_ID}"
+        
+        # Wait for running state
+        echo "Waiting for instance to be running (this may take 2-5 minutes)..."
+        aws ec2 wait instance-running --region "${{ env.AWS_REGION }}" --instance-ids "${INSTANCE_ID}"
+        echo "✓ Instance is running: ${INSTANCE_ID}"
+        
+        # Get public IP
+        PUBLIC_IP=$(aws ec2 describe-instances \
+          --region "${{ env.AWS_REGION }}" \
+          --instance-ids "${INSTANCE_ID}" \
+          --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+        
+        echo "Public IP: ${PUBLIC_IP}"
+        
+        # Wait for SSH readiness
+        echo "Waiting for SSH to be ready (cloud-init may take 3-5 minutes)..."
+        KEY_FILE="${{ steps.keypair.outputs.KEY_FILE }}"
+        for i in $(seq 1 30); do
+          if ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 \
+              -i "${KEY_FILE}" ubuntu@"${PUBLIC_IP}" "echo 'SSH ready'" &>/dev/null; then
+            echo "✓ SSH is ready on ${PUBLIC_IP}"
+            break
+          fi
+          if [[ $i -eq 30 ]]; then
+            echo "::error::SSH not ready after 30 attempts"
+            exit 1
+          fi
+          sleep 10
+        done
+        
+        echo "INSTANCE_ID=${INSTANCE_ID}" >> $GITHUB_OUTPUT
+        echo "PUBLIC_IP=${PUBLIC_IP}" >> $GITHUB_OUTPUT
+        echo "KEY_FILE=${KEY_FILE}" >> $GITHUB_OUTPUT
+
+    - name: Provisioning Summary
+      if: always() && github.event.inputs.dry_run != 'true'
+      run: |
+        echo "## AWS g5.xlarge Provisioning Summary" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "| Item | Status |" >> $GITHUB_STEP_SUMMARY
+        echo "|------|--------|" >> $GITHUB_STEP_SUMMARY
+        echo "| Action | ${{ github.event.inputs.action }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| Region | ${{ env.AWS_REGION }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| Instance Type | g5.xlarge (A10G, sm_86) |" >> $GITHUB_STEP_SUMMARY
+        echo "| Spot Max Price | $${{ github.event.inputs.spot_price }}/hr |" >> $GITHUB_STEP_SUMMARY
+        echo "| IAM Instance Profile | ${{ env.IAM_INSTANCE_PROFILE }} |" >> $GITHUB_STEP_SUMMARY
+        echo "| Secrets Prefix | ${{ env.SECRETS_PREFIX }} |" >> $GITHUB_STEP_SUMMARY
+        if [[ -n "${{ steps.provision.outputs.INSTANCE_ID }}" ]]; then
+          echo "| Instance ID | ${{ steps.provision.outputs.INSTANCE_ID }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Public IP | ${{ steps.provision.outputs.PUBLIC_IP }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| SSH Command | \`ssh -i ${{ steps.provision.outputs.KEY_FILE }} ubuntu@${{ steps.provision.outputs.PUBLIC_IP }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Est. Cost | ~$0.50-1.00/hour (spot, A10G) |" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "| Status | ${{ job.status }} |" >> $GITHUB_STEP_SUMMARY
+        fi
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "Instance uses IAM Instance Profile for AWS API access (no credentials in user data)." >> $GITHUB_STEP_SUMMARY
+        echo "GitHub PAT retrieved from AWS Secrets Manager at runtime." >> $GITHUB_STEP_SUMMARY
+
+    - name: Upload instance info artifact
+      if: always() && github.event.inputs.dry_run != 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: g5-instance-info
+        path: |
+          ${{ steps.keypair.outputs.KEY_FILE }}
+        retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # Deprovision g5.xlarge Spot Instance
+  # ---------------------------------------------------------------------------
+  deprovision-g5:
+    name: Deprovision AWS g5.xlarge Spot Instance
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event.inputs.action == 'deprovision'
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Configure AWS credentials via OIDC
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/q250-v3-opti-prod-github-actions-role
+        aws-region: ${{ env.AWS_REGION }}
+        role-session-name: GitHubActions-DeprovisionG5-${{ github.run_id }}
+
+    - name: Download instance info artifact
+      uses: actions/download-artifact@v4
+      with:
+        name: g5-instance-info
+        path: .
+
+    - name: Load instance info
+      id: load_info
+      run: |
+        # Try to find instance info from artifact or environment
+        if [[ -f "q250_g5_key.pem" ]]; then
+          # We have the key but need instance ID
+          # For deprovision, we need the instance ID - this would typically come from a saved artifact
+          echo "::warning::Instance ID not in artifact; manual cleanup may be needed"
+          echo "List running instances with: aws ec2 describe-instances --filters 'Name=tag:Name,Values=q250-g5-functional-dod' 'Name=instance-state-name,Values=running'"
+        fi
+
+    - name: Find and terminate instance by tags
+      run: |
+        INSTANCE_IDS=$(aws ec2 describe-instances \
+          --region "${{ env.AWS_REGION }}" \
+          --filters "Name=tag:Name,Values=q250-g5-functional-dod" "Name=instance-state-name,Values=running,pending" \
+          --query 'Reservations[*].Instances[*].InstanceId' --output text)
+        
+        if [[ -n "$INSTANCE_IDS" && "$INSTANCE_IDS" != "None" ]]; then
+          echo "Terminating instances: $INSTANCE_IDS"
+          aws ec2 terminate-instances --region "${{ env.AWS_REGION }}" --instance-ids $INSTANCE_IDS
+          echo "✓ Termination requested"
+        else
+          echo "No matching instances found to terminate"
+        fi
+
+    - name: Deprovision Summary
+      run: |
+        echo "## AWS g5.xlarge Deprovision Summary" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "| Item | Status |" >> $GITHUB_STEP_SUMMARY
+        echo "|------|--------|" >> $GITHUB_STEP_SUMMARY
+        echo "| Action | Deprovisioned |" >> $GITHUB_STEP_SUMMARY
+        echo "| Region | ${{ env.AWS_REGION }} |" >> $GITHUB_STEP_SUMMARY
+        echo "" >> $GITHUB_STEP_SUMMARY
+        echo "Termination requested for instances tagged 'q250-g5-functional-dod'." >> $GITHUB_STEP_SUMMARY
+        echo "Billing should stop once instances are terminated." >> $GITHUB_STEP_SUMMARY

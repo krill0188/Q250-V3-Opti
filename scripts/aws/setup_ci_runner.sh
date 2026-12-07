@@ -9,14 +9,16 @@
 #   3. Configures runner labels: self-hosted, cuda, g5
 #   4. Sets up a systemd service for runner persistence across reboots
 #
-# Prerequisites (run on your LOCAL machine first):
-#   - AWS credentials configured (aws configure)
-#   - g5.xlarge instance provisioned (./scripts/aws/provision_g5_instance.sh)
-#   - GitHub PAT with repo scope: export GITHUB_PAT=<your_token>
+# Prerequisites:
+#   - g5.xlarge instance provisioned with IAM Instance Profile (q250-v3-opti-prod-g5-instance-profile)
+#   - Instance has AWS CLI v2 and jq installed
+#   - Secrets Manager contains: hermes/g5xlarge/github-pat
 #
 # Usage:
 #   chmod +x scripts/aws/setup_ci_runner.sh
 #   ./scripts/aws/setup_ci_runner.sh
+#   # Or with custom secrets prefix:
+#   SECRETS_PREFIX=hermes/g5xlarge ./scripts/aws/setup_ci_runner.sh
 # =============================================================================
 set -euo pipefail
 
@@ -31,6 +33,11 @@ RUNNER_DIR="/home/ubuntu/actions-runner"
 REPO_OWNER="${GITHUB_REPO_OWNER:-}"
 REPO_NAME="${GITHUB_REPO_NAME:-Q250-V3-Opti}"
 
+# Secrets Manager configuration
+SECRETS_PREFIX="${SECRETS_PREFIX:-hermes/g5xlarge}"
+GITHUB_PAT_SECRET="${SECRETS_PREFIX}/github-pat"
+AWS_REGION="${AWS_REGION:-us-east-1}"
+
 # Colors
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
 log_info()  { echo -e "${BLUE}[INFO]${NC}  $*"; }
@@ -44,15 +51,6 @@ log_info "Q250-V3-Opti CI Runner Setup for g5.xlarge (A10G, sm_86)"
 # Check running on the instance (should be ubuntu user)
 if [[ "$(whoami)" != "ubuntu" ]]; then
     log_warn "Not running as ubuntu user. This script is intended to run on the g5.xlarge instance."
-fi
-
-# Check GitHub PAT
-if [[ -z "${GITHUB_PAT:-}" ]]; then
-    log_err "GITHUB_PAT environment variable not set."
-    log_err "  Generate a Personal Access Token with 'repo' scope at:"
-    log_err "  https://github.com/settings/tokens/new"
-    log_err "  Then: export GITHUB_PAT=<your_token>"
-    exit 1
 fi
 
 # Check repo owner/name
@@ -77,6 +75,40 @@ if ! command -v jq &>/dev/null; then
     log_err "jq not found. Install: sudo apt install -y jq"
     exit 1
 fi
+
+# --- Retrieve GitHub PAT from Secrets Manager --------------------------------
+log_info "Retrieving GitHub PAT from AWS Secrets Manager..."
+
+if ! command -v aws &>/dev/null; then
+    log_err "AWS CLI not found. Install AWS CLI v2 first."
+    exit 1
+fi
+
+GITHUB_PAT_JSON=$(aws secretsmanager get-secret-value \
+    --secret-id "${GITHUB_PAT_SECRET}" \
+    --region "${AWS_REGION}" \
+    --query 'SecretString' --output text 2>/dev/null || true)
+
+if [[ -z "${GITHUB_PAT_JSON}" || "${GITHUB_PAT_JSON}" == "None" ]]; then
+    log_err "Failed to retrieve GitHub PAT from Secrets Manager: ${GITHUB_PAT_SECRET}"
+    log_err "  Ensure the secret exists and the instance has IAM permissions to read it"
+    log_err "  Required IAM role: q250-v3-opti-prod-g5-instance-role (via instance profile)"
+    exit 1
+fi
+
+GITHUB_PAT=$(echo "${GITHUB_PAT_JSON}" | jq -r '.pat // empty')
+if [[ -z "${GITHUB_PAT}" ]]; then
+    log_err "GitHub PAT secret exists but 'pat' field is empty or malformed"
+    exit 1
+fi
+
+# Validate PAT format
+if [[ ! "${GITHUB_PAT}" =~ ^ghp_[A-Za-z0-9]{36}$ ]] && [[ ! "${GITHUB_PAT}" =~ ^github_pat_[A-Za-z0-9_]{82}$ ]]; then
+    log_err "GitHub PAT has invalid format (expected ghp_... or github_pat_...)"
+    exit 1
+fi
+
+log_ok "GitHub PAT retrieved and validated from Secrets Manager"
 
 # --- Create runner directory -------------------------------------------------
 log_info "Creating runner directory at ${RUNNER_DIR}..."
@@ -131,6 +163,9 @@ fi
     --replace
 
 log_ok "Runner configured: ${RUNNER_NAME} with labels [${RUNNER_LABELS}]"
+
+# Clear PAT from memory
+unset GITHUB_PAT
 
 # --- Create systemd service --------------------------------------------------
 log_info "Creating systemd service for runner persistence..."

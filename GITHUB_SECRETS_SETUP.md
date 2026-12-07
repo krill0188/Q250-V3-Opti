@@ -1,20 +1,24 @@
 # GitHub Actions Secrets Configuration for Q250-V3-Opti
 
 This document lists all required GitHub repository secrets for the CI/CD pipeline.
+**Most credentials now live in AWS Secrets Manager — only `AWS_ACCOUNT_ID` is needed in GitHub.**
 
-## Required Secrets
+---
 
-### AWS Credentials (for g5.xlarge runner provisioning)
+## Required GitHub Repository Secrets
+
+### Minimal Required Secrets (Secrets-First Architecture)
 | Secret Name | Description | Required For |
 |-------------|-------------|--------------|
-| `AWS_ACCESS_KEY_ID` | AWS access key with EC2 permissions | AWS g5.xlarge runner provisioning |
-| `AWS_SECRET_ACCESS_KEY` | AWS secret access key | AWS g5.xlarge runner provisioning |
-| `AWS_REGION` | AWS region (e.g., `us-east-1`) | AWS g5.xlarge runner provisioning |
-
-### GitHub Token (auto-provided)
-| Secret Name | Description | Required For |
-|-------------|-------------|--------------|
+| `AWS_ACCOUNT_ID` | 12-digit AWS Account ID (e.g., `123456789012`) | OIDC role assumption for all AWS workflows |
 | `GITHUB_TOKEN` | Auto-provided by GitHub Actions | Docker image publishing, Release creation |
+
+### AWS Credentials (Stored in AWS Secrets Manager, NOT GitHub)
+These are **no longer stored as GitHub secrets**:
+| Secret (AWS SM) | Description | Retrieved By |
+|-----------------|-------------|--------------|
+| `hermes/g5xlarge/aws-credentials` | AWS access key, secret key, region | Provisioning script (local), GitHub Actions (OIDC) |
+| `hermes/g5xlarge/github-pat` | GitHub PAT with `repo`, `workflow` scopes | User data (git clone), `setup_ci_runner.sh` (runner registration) |
 
 ### Jetson Orin Validation (Optional - for Track B)
 | Secret Name | Description | Required For |
@@ -33,9 +37,43 @@ This document lists all required GitHub repository secrets for the CI/CD pipelin
 | `DOCKER_USERNAME` | Registry username | Custom registry publishing |
 | `DOCKER_PASSWORD` | Registry password/token | Custom registry publishing |
 
-## Self-Hosted GPU Runner Labels
+---
 
-The CI pipeline uses the following labels for self-hosted runners:
+## Architecture: Secrets Manager + OIDC
+
+```
+┌─────────────────┐     OIDC Token      ┌──────────────────────┐
+│ GitHub Actions  │ ──────────────────► │ AWS STS              │
+│ Workflow        │                     │ AssumeRoleWithWebID  │
+└─────────────────┘                     └──────────┬───────────┘
+                                                   │
+                                          Temporary Credentials
+                                                   │
+                                                   ▼
+                                          ┌──────────────────────┐
+                                          │ AWS Secrets Manager  │
+                                          │ hermes/g5xlarge/     │
+                                          │   aws-credentials    │
+                                          │   github-pat         │
+                                          └──────────────────────┘
+```
+
+### Flow for g5.xlarge Provisioning Workflow
+1. **GitHub Actions** → `aws-actions/configure-aws-credentials@v4` with OIDC
+2. **Assumes** `q250-v3-opti-prod-github-actions-role` (trusts `repo:krill0188/Q250-V3-Opti:*`)
+3. **Validates** secrets exist & well-formed (fail-fast)
+4. **Provisions** g5.xlarge with `q250-v3-opti-prod-g5-instance-profile` attached
+5. **Instance boots** → user data retrieves GitHub PAT from Secrets Manager at runtime
+
+### Flow for g5.xlarge Instance (Self-Hosted Runner)
+1. **Instance** has `g5-instance-profile` attached (allows `secretsmanager:GetSecretValue`)
+2. **User data** installs AWS CLI, calls `secretsmanager:GetSecretValue` for GitHub PAT
+3. **Git clone** uses PAT for private repo access (if needed)
+4. **Runner setup** retrieves PAT again, registers runner, clears PAT from memory
+
+---
+
+## Self-Hosted GPU Runner Labels
 
 ### AWS g5.xlarge Runner (A10G GPU, sm_86)
 Labels: `self-hosted`, `cuda`, `g5`, `linux`, `x64`
@@ -46,9 +84,9 @@ Labels: `self-hosted`, `cuda`, `g5`, `linux`, `x64`
 - CUDA Toolkit 12.2
 - TensorRT 8.6.x
 - Docker 24+
-- GitHub Actions Runner 2.311+
+- GitHub Actions Runner 2.320+
 
-**Setup Script:** `scripts/aws/setup_g5_runner.sh`
+**Setup:** Automated via `user_data_g5.sh` + `scripts/aws/setup_ci_runner.sh`
 
 ### Jetson Orin Runner (ARM64, sm_87) - Track B
 Labels: `self-hosted`, `jetson`, `orin`, `arm64`, `linux`
@@ -59,6 +97,8 @@ Labels: `self-hosted`, `jetson`, `orin`, `arm64`, `linux`
 - TensorRT 8.6+ (via JetPack)
 - Docker 24+
 - GitHub Actions Runner (ARM64)
+
+---
 
 ## Branch Protection Rules
 
@@ -81,6 +121,8 @@ These gates only run on push to main/develop or when `run_gpu_gates=true`:
 
 **Note:** Gates 6-8 require the self-hosted g5 runner. PRs are blocked from merging until functional validation completes on AWS g5.xlarge.
 
+---
+
 ## Artifact Retention Policy
 
 | Artifact Type | Retention | Description |
@@ -92,6 +134,8 @@ These gates only run on push to main/develop or when `run_gpu_gates=true`:
 | Gate results JSON | 30 days | Quality gate validation results |
 | Build/CI logs | 7 days | Debug logs for failed runs |
 | Coverage reports | 30 days | Code coverage data |
+
+---
 
 ## Workflow Dispatch Inputs
 
@@ -106,6 +150,15 @@ These gates only run on push to main/develop or when `run_gpu_gates=true`:
 |-------|------|---------|-------------|
 | `run_aws_gates` | boolean | `false` | Run AWS g5.xlarge quality gates |
 
+### `aws-g5-provision.yml` (AWS g5.xlarge Provisioning) — **NEW**
+| Input | Type | Default | Description |
+|-------|------|---------|-------------|
+| `action` | choice | `provision` | `provision`, `validate-secrets`, `deprovision` |
+| `region` | string | `us-east-1` | AWS region |
+| `spot_price` | string | `0.50` | Max spot price USD/hour |
+| `instance_name` | string | `q250-g5-functional-dod` | Instance Name tag |
+| `dry_run` | boolean | `false` | Validate config only |
+
 ### `jetson-validation.yml` (Track B Validation)
 | Input | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -114,43 +167,69 @@ These gates only run on push to main/develop or when `run_gpu_gates=true`:
 | `skip_deploy` | boolean | `false` | Skip deployment step |
 | `dry_run` | boolean | `false` | Show commands only |
 
+---
+
 ## Setup Instructions
 
-### 1. Configure Repository Secrets
+### 1. Deploy Secrets Infrastructure (One-Time)
 ```bash
-# Go to: Settings > Secrets and variables > Actions > New repository secret
-# Add each secret from the tables above
+./infrastructure/secrets/scripts/deploy_secrets_infra.sh \
+  --environment prod \
+  --github-org krill0188 \
+  --github-repo Q250-V3-Opti
 ```
 
-### 2. Provision AWS g5.xlarge Self-Hosted Runner
+### 2. Onboard Credentials to AWS Secrets Manager
 ```bash
-# Run the setup script on a fresh Ubuntu 22.04 instance
-./scripts/aws/setup_g5_runner.sh
-
-# Or use the provisioning workflow:
-# GitHub Actions > AWS g5.xlarge Provisioning > Run workflow
+# Interactive (recommended — never logs secrets)
+python3 infrastructure/secrets/scripts/onboard_secrets.py --interactive
 ```
 
-### 3. Register Runner with Labels
+### 3. Add GitHub Repository Secret
+Go to: **Settings > Secrets and variables > Actions > New repository secret**
+- **Name**: `AWS_ACCOUNT_ID`
+- **Value**: Your 12-digit AWS Account ID
+
+### 4. Provision g5.xlarge via GitHub Actions
+1. Go to: **Actions > AWS g5.xlarge Provisioning > Run workflow**
+2. Select **Action: `provision`**, configure region/price
+3. Click **Run workflow**
+
+### 5. Register Runner (on the provisioned instance)
 ```bash
-# The setup script automatically registers with labels: self-hosted,cuda,g5
-# Verify in: Settings > Actions > Runners > Self-hosted runners
+# SSH to instance, then:
+export GITHUB_REPO_OWNER=krill0188
+export GITHUB_REPO_NAME=Q250-V3-Opti
+~/Q250-V3-Opti/scripts/aws/setup_ci_runner.sh
 ```
 
-### 4. Configure Branch Protection
-```bash
-# Go to: Settings > Branches > Add rule
-# Branch name pattern: main
-# Check: "Require status checks to pass before merging"
-# Search and add each required check from the list above
-```
+### 6. Configure Branch Protection
+Go to: **Settings > Branches > Add rule**
+- Branch name pattern: `main`
+- Check: "Require status checks to pass before merging"
+- Search and add each required check from the list above
+
+---
+
+## Migration from Old Secrets Model
+
+| Old (GitHub Secrets) | New (AWS Secrets Manager) | Migration |
+|---------------------|---------------------------|-----------|
+| `AWS_ACCESS_KEY_ID` | `hermes/g5xlarge/aws-credentials`.access_key_id | Onboard via `onboard_secrets.py` |
+| `AWS_SECRET_ACCESS_KEY` | `hermes/g5xlarge/aws-credentials`.secret_access_key | Onboard via `onboard_secrets.py` |
+| `AWS_REGION` | `hermes/g5xlarge/aws-credentials`.region | Onboard via `onboard_secrets.py` |
+| `.env.aws-runner` GITHUB_PAT | `hermes/g5xlarge/github-pat`.pat | Onboard via `onboard_secrets.py` |
+
+**After migration:** Remove old GitHub secrets (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`) — they are no longer used.
+
+---
 
 ## Troubleshooting
 
 ### Runner Not Picking Up Jobs
 - Verify runner labels match exactly: `self-hosted`, `cuda`, `g5`
 - Check runner status in GitHub Settings > Actions > Runners
-- Ensure runner process is running: `sudo systemctl status actions.runner.*`
+- Ensure runner process is running: `sudo systemctl status q250-ci-runner.service`
 
 ### TensorRT Not Found
 - Verify TensorRT 8.6.x is installed: `python3 -c "import tensorrt; print(tensorrt.__version__)"`
@@ -167,8 +246,22 @@ These gates only run on push to main/develop or when `run_gpu_gates=true`:
 - Either provision runner and push to main, or run workflow_dispatch with `run_gpu_gates=true`
 - Check `gate_results.json` artifact for validation_mode status
 
+### OIDC Role Assumption Fails
+- Verify `AWS_ACCOUNT_ID` secret matches your 12-digit AWS Account ID
+- Check trust policy on `q250-v3-opti-prod-github-actions-role` includes `repo:krill0188/Q250-V3-Opti:*`
+- Ensure GitHub Actions has `id-token: write` permission
+
+### Instance Cannot Read Secrets
+- Verify instance profile `q250-v3-opti-prod-g5-instance-profile` is attached
+- Check IAM role `q250-v3-opti-prod-g5-instance-role` has `secretsmanager:GetSecretValue` on `hermes/g5xlarge/*`
+- Check KMS key policy allows the role to decrypt
+
+---
+
 ## Related Documentation
-- [AWS CI Runner Setup](AWS_CI_RUNNER_SETUP.md)
+- [AWS g5.xlarge Provisioning Guide](AWS_G5_PROVISIONING_GUIDE.md) — **Updated for secrets-first architecture**
 - [Deployment Guide](DEPLOYMENT_GUIDE.md)
 - [Jetson Validation Pipeline](README_JETSON_SSH.md)
 - [Execution Guide](EXECUTION_GUIDE.md)
+- [Secrets Infrastructure README](../infrastructure/secrets/README.md)
+- [Credential Rotation Runbook](../infrastructure/secrets/docs/credential-rotation-runbook.md)
