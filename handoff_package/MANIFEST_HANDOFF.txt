@@ -1,0 +1,38 @@
+Q250-V3-Opti Handoff Package to Hardware Team
+Generated: 2026-12-02 15:50:00 UTC
+Prepared by: Agora Development Team
+Target: Jetson Orin Hardware Team
+
+=== Core Documentation ===
+HANDOFF_GUIDE.md                                    - Comprehensive handoff guide with 6-gate acceptance criteria
+JETSON_ORIN_VALIDATION_PIPELINE_EXECUTION_REPORT.md - Pipeline execution report (dry-run validated)
+gate_results.json                                    - Phase 1 gate results (Gates 1-3 PASS on macOS)
+
+=== Phase 1 Validation (Functional DoD ~80%) ===
+validate_functional_dod.sh                          - AWS g5.xlarge (sm_86) validation script
+
+=== Phase 2 Validation (Target Characteristic DoD 100%) ===
+jetson_verify.sh                                    - Quick smoke test (--quick/--full)
+jetson_phase2_validate.sh                           - 6-gate Phase 2 validation (NEW)
+
+=== Build System ===
+build_cuda.sh                                       - Native + cross-compile build (sm_86/87)
+cmake/toolchain_jetson_orin.cmake                   - ARM64 cross-compile toolchain (syntax validated)
+
+=== Source Code (CUDA Kernels & Bindings) ===
+src_cuda/trajectory_kernels.cu                      - 5 trajectory kernels (14.7 KB)
+src_cuda/trajectory_kernels.cuh                     - Header declarations (3.3 KB)
+src_cuda/trajectory_bindings.py                     - Python ctypes bindings + CPU fallback (17.3 KB)
+src_cuda/test_trajectory_kernels.cu                 - 12-test C++ suite (27.1 KB)
+
+=== TensorRT Export ===
+export_tensorrt.py                                  - ONNX -> TensorRT INT8/FP16 export (43.2 KB)
+
+=== Checkpoints (Pre-built) ===
+checkpoints/binary/best_model.pth                   - Binary classifier (9.9 MB)
+checkpoints/multiclass/best_model.pth               - 4-class attack classifier (9.9 MB)
+
+=== Deploy Package (Pre-assembled) ===
+deploy_package/                                     - Full deployment artifacts
+q250-v3-opti-deploy-jetson-orin-arm64-sm87.tar.gz   - Deploy package (12.8 MB)
+q250-v3-opti-deploy-jetson-orin-arm64-sm87.tar.gz.sha256 - Package SHA256

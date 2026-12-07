@@ -328,6 +328,32 @@ jobs:
     - tensorrt-int8
     if: always()
     steps:
+    - name: Download gate_results.json artifact
+      uses: actions/download-artifact@v4
+      with:
+        name: gate-results
+        path: .
+
+    - name: Validate gate_results.json schema
+      run: |
+        python3 scripts/ci/validate_gate_results.py gate_results.json
+
+    - name: Enforce functional mode for PR merge
+      if: github.event_name == 'pull_request'
+      run: |
+        python3 -c "
+        import json
+        with open('gate_results.json') as f:
+            data = json.load(f)
+        if data['validation_mode'] == 'static':
+            print('⚠️ Static mode: gates 4-8 not executed on GPU')
+            print('❌ PR merge blocked until functional validation on AWS g5.xlarge')
+            exit(1)
+        assert data['all_gates_pass'] == True
+        assert data['all_gates_executed'] == True
+        print('✅ Functional validation: ALL GATES PASSED')
+        "
+
     - name: Check job statuses
       run: |
         echo "=== 8 Phase 1 Quality Gates ==="

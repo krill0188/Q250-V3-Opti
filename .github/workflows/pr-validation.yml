@@ -1,0 +1,46 @@
+name: Q250-V3-Opti PR Validation (Mandatory Gates Only)
+
+on:
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  pr-validation:
+    name: "PR Validation: Mandatory Gates Check"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check mandatory gate statuses
+        id: gate_check
+        run: |
+          # This job runs after the main CI workflow completes
+          # We check the status of mandatory gates from the CI workflow
+          echo "Waiting for CI workflow to complete..."
+          # In practice, GitHub Actions runs workflows in parallel
+          # Branch protection rules enforce the actual gating
+          echo "This job exists to document the mandatory gate requirements"
+          echo "Actual enforcement is via Branch Protection Rules on 'main'"
+          
+      - name: Document mandatory gates
+        run: |
+          echo "=== MANDATORY PR-BLOCKING GATES (Track A) ==="
+          echo "Gate 1: Lint & Format Check"
+          echo "Gate 2: Unit Tests (CPU) - py3.10"
+          echo "Gate 2: Unit Tests (CPU) - py3.11"
+          echo "Gate 3: MAVLink Generation Test"
+          echo "Gate 5: Docker Compose Validate"
+          echo ""
+          echo "=== CONDITIONAL GATES (require AWS g5.xlarge) ==="
+          echo "Gate 4: Build Docker Image (runs on push to main)"
+          echo "Gate 6: CUDA Build & Kernel Tests (sm_86)"
+          echo "Gate 7: TensorRT FP16 Export & Validation"
+          echo "Gate 8: TensorRT INT8 Calibration Comparison"
+          echo ""
+          echo "See: docs/PR_BLOCKING_GATE_CRITERIA_TRACK_A.md"
+
+  # This workflow does NOT block PRs directly
+  # Branch Protection Rules enforce the mandatory gates
+  # This workflow provides documentation and visibility

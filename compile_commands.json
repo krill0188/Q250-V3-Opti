@@ -1,0 +1,17 @@
+[
+  {
+    "directory": "/Users/amaster/Q250-V3-Opti",
+    "command": "/usr/local/opt/llvm/bin/clang++ -std=c++17 -I src/cuda -x c++ -c src/cuda/trajectory_kernels.cuh -o /tmp/trajectory_kernels.o",
+    "file": "/Users/amaster/Q250-V3-Opti/src/cuda/trajectory_kernels.cuh"
+  },
+  {
+    "directory": "/Users/amaster/Q250-V3-Opti",
+    "command": "/usr/local/opt/llvm/bin/clang++ -std=c++17 -I src/cuda -x cuda -c src/cuda/trajectory_kernels.cu -o /tmp/trajectory_kernels.o",
+    "file": "/Users/amaster/Q250-V3-Opti/src/cuda/trajectory_kernels.cu"
+  },
+  {
+    "directory": "/Users/amaster/Q250-V3-Opti",
+    "command": "/usr/local/opt/llvm/bin/clang++ -std=c++17 -I src/cuda -x cuda -c src/cuda/test_trajectory_kernels.cu -o /tmp/test_trajectory_kernels.o",
+    "file": "/Users/amaster/Q250-V3-Opti/src/cuda/test_trajectory_kernels.cu"
+  }
+]

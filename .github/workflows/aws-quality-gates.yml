@@ -240,17 +240,41 @@ jobs:
       - tensorrt-int8-aws
     if: always()
     steps:
-      - name: Check AWS gate statuses
-        run: |
-          echo "=== AWS g5.xlarge Phase 1 Quality Gates (6-8) ==="
-          echo "Gate 6 (CUDA Build & Kernel Tests): ${{ needs.cuda-build-aws.result }}"
-          echo "Gate 7 (TensorRT FP16 Export):      ${{ needs.tensorrt-fp16-aws.result }}"
-          echo "Gate 8 (TensorRT INT8 Calibration): ${{ needs.tensorrt-int8-aws.result }}"
-          if [[ "${{ needs.cuda-build-aws.result }}" != "success" ]] || \
-             [[ "${{ needs.tensorrt-fp16-aws.result }}" != "success" ]] || \
-             [[ "${{ needs.tensorrt-int8-aws.result }}" != "success" ]]; then
-            echo "Some AWS quality gates FAILED"
-            exit 1
-          else
-            echo "All AWS quality gates PASSED"
-          fi
+    - name: Download gate_results.json artifact
+      uses: actions/download-artifact@v4
+      with:
+        name: gate-results-aws
+        path: .
+
+    - name: Validate gate_results.json schema
+      run: |
+        python3 scripts/ci/validate_gate_results.py gate_results.json
+
+    - name: Enforce functional mode on AWS runner
+      run: |
+        python3 -c "
+        import json
+        with open('gate_results.json') as f:
+            data = json.load(f)
+        if data['validation_mode'] != 'functional':
+            print('❌ AWS runner must produce functional mode gate_results.json')
+            exit(1)
+        assert data['all_gates_pass'] == True
+        assert data['all_gates_executed'] == True
+        print('✅ AWS Functional validation: ALL GATES PASSED')
+        "
+
+    - name: Check AWS gate statuses
+      run: |
+        echo "=== AWS g5.xlarge Phase 1 Quality Gates (6-8) ==="
+        echo "Gate 6 (CUDA Build & Kernel Tests): ${{ needs.cuda-build-aws.result }}"
+        echo "Gate 7 (TensorRT FP16 Export):      ${{ needs.tensorrt-fp16-aws.result }}"
+        echo "Gate 8 (TensorRT INT8 Calibration): ${{ needs.tensorrt-int8-aws.result }}"
+        if [[ "${{ needs.cuda-build-aws.result }}" != "success" ]] || \
+           [[ "${{ needs.tensorrt-fp16-aws.result }}" != "success" ]] || \
+           [[ "${{ needs.tensorrt-int8-aws.result }}" != "success" ]]; then
+          echo "Some AWS quality gates FAILED"
+          exit 1
+        else
+          echo "All AWS quality gates PASSED"
+        fi

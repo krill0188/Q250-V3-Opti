@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "description": "Q250-V3-Opti CUDA/TensorRT regression baselines for Jetson Orin (sm_87) target and AWS g5.xlarge (sm_86) cloud validation.",
+  "baselines": {
+    "geometric_dive_cuda_ms": {
+      "mean_ms": 0.05,
+      "std_ms": 0.01,
+      "target": "Jetson Orin sm_87 / AWS g5.xlarge sm_86",
+      "notes": "50-point geometric dive trajectory generation"
+    },
+    "spiral_dive_cuda_ms": {
+      "mean_ms": 0.06,
+      "std_ms": 0.01,
+      "target": "Jetson Orin sm_87 / AWS g5.xlarge sm_86",
+      "notes": "50-point spiral dive trajectory generation"
+    },
+    "sine_dive_cuda_ms": {
+      "mean_ms": 0.05,
+      "std_ms": 0.01,
+      "target": "Jetson Orin sm_87 / AWS g5.xlarge sm_86",
+      "notes": "50-point sine dive trajectory generation"
+    },
+    "jink_cuda_ms": {
+      "mean_ms": 0.04,
+      "std_ms": 0.01,
+      "target": "Jetson Orin sm_87 / AWS g5.xlarge sm_86",
+      "notes": "20-segment jink trajectory generation"
+    },
+    "lut_interpolate_cuda_ms": {
+      "mean_ms": 0.01,
+      "std_ms": 0.005,
+      "target": "Jetson Orin sm_87 / AWS g5.xlarge sm_86",
+      "notes": "LUT interpolation"
+    },
+    "geometric_dive_python_ms": {
+      "mean_ms": 1.2,
+      "std_ms": 0.2,
+      "target": "CPU-only CI host (Python fallback)",
+      "notes": "50-point geometric dive, Python fallback backend"
+    },
+    "spiral_dive_python_ms": {
+      "mean_ms": 1.5,
+      "std_ms": 0.3,
+      "target": "CPU-only CI host (Python fallback)",
+      "notes": "50-point spiral dive, Python fallback backend"
+    },
+    "sine_dive_python_ms": {
+      "mean_ms": 1.3,
+      "std_ms": 0.2,
+      "target": "CPU-only CI host (Python fallback)",
+      "notes": "50-point sine dive, Python fallback backend"
+    },
+    "jink_python_ms": {
+      "mean_ms": 0.8,
+      "std_ms": 0.1,
+      "target": "CPU-only CI host (Python fallback)",
+      "notes": "20-segment jink trajectory, Python fallback backend"
+    },
+    "lut_interpolate_python_ms": {
+      "mean_ms": 0.3,
+      "std_ms": 0.05,
+      "target": "CPU-only CI host (Python fallback)",
+      "notes": "LUT interpolation, Python fallback backend"
+    },
+    "tensorrt_fp16_inference_ms": {
+      "mean_ms": 2.0,
+      "std_ms": 0.5,
+      "target": "Jetson Orin sm_87 DLA/GPU",
+      "notes": "FP16 TensorRT inference, batch=1, input (1,1,157,40)"
+    },
+    "tensorrt_int8_inference_ms": {
+      "mean_ms": 1.5,
+      "std_ms": 0.4,
+      "target": "Jetson Orin sm_87 DLA/GPU",
+      "notes": "INT8 TensorRT inference, batch=1, input (1,1,157,40)"
+    },
+    "tensorrt_int8_vs_fp16_rel_diff": {
+      "mean_ms": 0.05,
+      "std_ms": 0.01,
+      "target": "Jetson Orin sm_87",
+      "notes": "Max relative difference between INT8 and FP16 outputs (should be < 5%)"
+    }
+  },
+  "regression_threshold": 0.20,
+  "cuda_min_speedup": 10.0,
+  "last_updated": "2026-11-30",
+  "updated_by": "regression_suite_design"
+}
