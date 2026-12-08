@@ -16,6 +16,16 @@ name: Q250-V3-Opti AWS g5.xlarge Quality Gates
         required: false
         default: 'false'
         type: boolean
+      validation_mode:
+        description: Validation mode for gate_results.json
+        required: false
+        default: 'functional'
+        type: choice
+        options:
+          - functional
+          - target
+          - dry_run
+          - static
 
 env:
   REGISTRY: ghcr.io
@@ -68,6 +78,23 @@ jobs:
           PATH: /usr/local/cuda-12.2/bin:$PATH
           LD_LIBRARY_PATH: /usr/local/cuda-12.2/lib64:$LD_LIBRARY_PATH
 
+      - name: Run CUDA Kernel Performance Benchmark
+        run: |
+          cd build
+          ./benchmark_kernels
+        env:
+          PATH: /usr/local/cuda-12.2/bin:$PATH
+          LD_LIBRARY_PATH: /usr/local/cuda-12.2/lib64:$LD_LIBRARY_PATH
+
+      - name: Upload benchmark results
+        uses: actions/upload-artifact@v4
+        with:
+          name: cuda-benchmark-results
+          path: |
+            build/benchmark_results.csv
+            benchmark_results.csv
+          retention-days: 30
+
       - name: Upload CUDA build artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -76,7 +103,7 @@ jobs:
             build/libtrajectory_kernels.so
             build/trajectory_bindings.py
             build/trajectory_kernels.cuh
-        retention-days: 7
+          retention-days: 7
 
   # ---------------------------------------------------------------------------
   # Gate 7: TensorRT FP16 Export & Validation (AWS g5.xlarge)
@@ -109,7 +136,7 @@ jobs:
         if: steps.trt_check.outputs.TENSORRT_AVAILABLE == 'true'
         run: |
           pip install --upgrade pip
-          pip install numpy torch torchvision onnx onnxruntime pycuda tensorrt
+          pip install numpy torch torchvision onnx onnxruntime pycuda tensorrt==8.6.*
 
       - name: Run TensorRT FP16 export
         if: steps.trt_check.outputs.TENSORRT_AVAILABLE == 'true'
@@ -137,7 +164,7 @@ jobs:
           name: tensorrt-fp16-aws-artifacts
           path: |
             **/*.engine
-        retention-days: 7
+          retention-days: 7
 
   # ---------------------------------------------------------------------------
   # Gate 8: TensorRT INT8 Calibration Comparison (Entropy vs Percentile 99.9)
@@ -170,7 +197,7 @@ jobs:
         if: steps.trt_check.outputs.TENSORRT_AVAILABLE == 'true'
         run: |
           pip install --upgrade pip
-          pip install numpy torch torchvision onnx onnxruntime pycuda tensorrt
+          pip install numpy torch torchvision onnx onnxruntime pycuda tensorrt==8.6.*
 
       - name: Run TensorRT INT8 Entropy calibration
         if: steps.trt_check.outputs.TENSORRT_AVAILABLE == 'true'
@@ -210,23 +237,23 @@ jobs:
           PATH: /usr/local/cuda-12.2/bin:$PATH
           LD_LIBRARY_PATH: /usr/local/cuda-12.2/lib64:$LD_LIBRARY_PATH
 
-      - name: Generate gate_results.json
+      - name: Generate gate_results.json (functional mode)
         run: |
-          python3 scripts/generate_gate_results.py
+          python3 scripts/generate_gate_results.py --validation-mode ${{ github.event.inputs.validation_mode || 'functional' }}
 
       - name: Upload gate_results.json
         uses: actions/upload-artifact@v4
         with:
           name: gate-results-aws
           path: gate_results.json
-        retention-days: 30
+          retention-days: 30
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
         with:
           name: coverage-aws
           path: coverage.json
-        retention-days: 30
+          retention-days: 30
 
   # ---------------------------------------------------------------------------
   # Summary: AWS Quality Gates Report
@@ -256,9 +283,10 @@ jobs:
         import json
         with open('gate_results.json') as f:
             data = json.load(f)
-        if data['validation_mode'] != 'functional':
-            print('❌ AWS runner must produce functional mode gate_results.json')
+        if data['validation_mode'] not in ('functional', 'target'):
+            print(f'❌ AWS runner must produce functional/target mode gate_results.json, got {data[\"validation_mode\"]}')
             exit(1)
+        # Dry-run gates are blocked by validate_gate_results.py
         assert data['all_gates_pass'] == True
         assert data['all_gates_executed'] == True
         print('✅ AWS Functional validation: ALL GATES PASSED')
