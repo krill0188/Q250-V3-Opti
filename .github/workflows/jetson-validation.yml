@@ -90,14 +90,16 @@ jobs:
           SKIP_DEPLOY: ${{ github.event.inputs.skip_deploy || 'false' }}
           DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
         run: |
-          ./scripts/ssh_jetson_setup.sh \
-            --host "${JETSON_HOST}" \
-            --user "${JETSON_USER}" \
-            --port "${JETSON_PORT}" \
-            --key "${JETSON_KEY:-~/.ssh/id_ed25519}" \
-            --stage "${STAGE}" \
-            ${SKIP_DEPLOY:+--skip-deploy} \
-            ${DRY_RUN:+--dry-run}
+          ARGS=(
+            --host "${JETSON_HOST}"
+            --user "${JETSON_USER}"
+            --port "${JETSON_PORT}"
+            --key "${JETSON_KEY:-~/.ssh/id_ed25519}"
+            --stage "${STAGE}"
+          )
+          [[ "${SKIP_DEPLOY}" == "true" ]] && ARGS+=(--skip-deploy)
+          [[ "${DRY_RUN}" == "true" ]] && ARGS+=(--dry-run)
+          ./scripts/ssh_jetson_setup.sh "${ARGS[@]}"
 
       - name: Download deploy package artifact
         if: github.event.inputs.stage == 'all' || github.event.inputs.stage == 'package'
