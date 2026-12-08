@@ -69,6 +69,7 @@ jobs:
       - name: Setup SSH key
         if: env.JETSON_KEY_BASE64 != ''
         run: |
+          mkdir -p ~/.ssh
           echo "${JETSON_KEY_BASE64}" | base64 -d > ~/.ssh/jetson_key
           chmod 600 ~/.ssh/jetson_key
           echo "JETSON_KEY=~/.ssh/jetson_key" >> $GITHUB_ENV
@@ -203,6 +204,7 @@ jobs:
       - name: Setup SSH key
         if: env.JETSON_KEY_BASE64 != ''
         run: |
+          mkdir -p ~/.ssh
           echo "${JETSON_KEY_BASE64}" | base64 -d > ~/.ssh/jetson_key
           chmod 600 ~/.ssh/jetson_key
           echo "JETSON_KEY=~/.ssh/jetson_key" >> $GITHUB_ENV
