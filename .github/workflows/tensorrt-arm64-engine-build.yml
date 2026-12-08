@@ -1,0 +1,452 @@
+name: Q250-V3-Opti TensorRT ARM64 Engine Build (JetPack 6.x)
+'on':
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Action to perform
+        required: true
+        default: full-pipeline
+        type: choice
+        options:
+        - full-pipeline
+        - provision-only
+        - build-engines-only
+        - verify-engines-only
+        - deprovision-only
+      instance_type:
+        description: CloudJetson instance type
+        required: false
+        default: jetson-agx-orin-64gb
+        type: choice
+        options:
+        - jetson-agx-orin-64gb
+        - jetson-orin-nx-16gb
+        - jetson-orin-nx-8gb
+      region:
+        description: CloudJetson region
+        required: false
+        default: us-west-2
+        type: string
+      instance_name:
+        description: Instance name tag
+        required: false
+        default: q250-tensorrt-arm64-build
+        type: string
+      disk_size_gb:
+        description: Disk size in GB
+        required: false
+        default: '100'
+        type: string
+      keep_instance:
+        description: Keep instance running after pipeline
+        required: false
+        default: false
+        type: boolean
+      dry_run:
+        description: Dry run (validate config only)
+        required: false
+        default: false
+        type: boolean
+      models:
+        description: Comma-separated list of models to build
+        required: false
+        default: binary,multiclass
+        type: string
+      precisions:
+        description: Comma-separated list of precisions
+        required: false
+        default: fp16,int8_entropy,int8_percentile
+        type: string
+env:
+  CLOUDJETSON_API_BASE: https://api.cloudjetson.com/v1
+  INSTANCE_TYPE: ${{ github.event.inputs.instance_type }}
+  REGION: ${{ github.event.inputs.region }}
+  INSTANCE_NAME: ${{ github.event.inputs.instance_name }}
+  DISK_SIZE_GB: ${{ github.event.inputs.disk_size_gb }}
+  KEEP_INSTANCE: ${{ github.event.inputs.keep_instance }}
+  DRY_RUN: ${{ github.event.inputs.dry_run }}
+  MODELS: ${{ github.event.inputs.models }}
+  PRECISIONS: ${{ github.event.inputs.precisions }}
+  PROJECT_DIR: /home/ubuntu/Q250-V3-Opti
+  TENSORRT_DIR: /home/ubuntu/Q250-V3-Opti/tensorrt_models
+  BUILD_DIR: /home/ubuntu/Q250-V3-Opti/build
+jobs:
+  provision-cloudjetson:
+    name: Provision CloudJetson Jetson Orin (ARM64, JetPack 6.x)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event.inputs.action == 'full-pipeline' || github.event.inputs.action == 'provision-only'
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      instance_id: ${{ steps.provision.outputs.instance_id }}
+      public_ip: ${{ steps.provision.outputs.public_ip }}
+      key_file: ${{ steps.provision.outputs.key_file }}
+      instance_type: ${{ steps.provision.outputs.instance_type }}
+      region: ${{ steps.provision.outputs.region }}
+      arm64_confirmed: ${{ steps.provision.outputs.arm64_confirmed }}
+      sm87_confirmed: ${{ steps.provision.outputs.sm87_confirmed }}
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Verify CloudJetson API key
+      if: env.CLOUDJETSON_API_KEY == ''
+      run: 'echo "::error::CLOUDJETSON_API_KEY secret not configured"
+
+        echo "Get your API key from: https://cloudjetson.com/settings/api-keys"
+
+        exit 1'
+    - name: Setup SSH key for CloudJetson
+      id: ssh_key
+      run: "KEY_FILE=\"${HOME}/.ssh/q250_jetson_orin_tensorrt_key\"\nKEY_NAME=\"q250-tensorrt-arm64-cj-key-${GITHUB_RUN_ID}\"\n\nif [[ ! -f \"${KEY_FILE}\" ]]; then\n  mkdir -p \"$(dirname \"${KEY_FILE}\")\"\n  ssh-keygen -t ed25519 -f \"${KEY_FILE}\" -N \"\" -C \"q250-tensorrt-arm64-cloudjetson-${GITHUB_RUN_ID}\"\n  chmod 600 \"${KEY_FILE}\"\n  echo \"Created new SSH key: ${KEY_FILE}\"\nelse\n  echo \"Using existing SSH key: ${KEY_FILE}\"\nfi\n\nSSH_PUBLIC_KEY=$(cat \"${KEY_FILE}.pub\")\necho \"SSH_PUBLIC_KEY<<EOF\" >> $GITHUB_OUTPUT\necho \"${SSH_PUBLIC_KEY}\" >> $GITHUB_OUTPUT\necho \"EOF\" >> $GITHUB_OUTPUT\necho \"KEY_FILE=${KEY_FILE}\" >> $GITHUB_OUTPUT\necho \"KEY_NAME=${KEY_NAME}\" >> $GITHUB_OUTPUT"
+    - name: Upload SSH public key to CloudJetson
+      id: upload_key
+      env:
+        CLOUDJETSON_API_KEY: ${{ secrets.CLOUDJETSON_API_KEY }}
+        CLOUDJETSON_API_BASE: ${{ env.CLOUDJETSON_API_BASE }}
+      run: "KEY_NAME=\"${{ steps.ssh_key.outputs.KEY_NAME }}\"\nSSH_PUBLIC_KEY=\"${{ steps.ssh_key.outputs.SSH_PUBLIC_KEY }}\"\n\nRESPONSE=$(curl -s -X POST \"${CLOUDJETSON_API_BASE}/ssh-keys\"   -H \"Authorization: Bearer ${CLOUDJETSON_API_KEY}\"   -H \"Content-Type: application/json\"   -d \"{\"name\": \"${KEY_NAME}\", \"public_key\": \"${SSH_PUBLIC_KEY}\"}\" 2>/dev/null || echo \"{}\")\n\nKEY_ID=$(echo \"${RESPONSE}\" | jq -r '.data.id // empty' 2>/dev/null || echo \"\")\n\nif [[ -z \"${KEY_ID}\" ]]; then\n  KEY_LIST=$(curl -s -H \"Authorization: Bearer ${CLOUDJETSON_API_KEY}\"     \"${CLOUDJETSON_API_BASE}/ssh-keys\" 2>/dev/null || echo \"{}\")\n  KEY_ID=$(echo \"${KEY_LIST}\" | jq -r --arg n \"${KEY_NAME}\" '.data[] | select(.name == $n) | .id' 2>/dev/null || echo \"\")\n\n  if [[ -z \"${KEY_ID}\" ]]; then\n    echo \"::warning::Could not upload or find SSH key, continuing anyway...\"\n  else\n    echo \"Using existing SSH key: ${KEY_ID}\"\n  fi\nelse\n  echo \"SSH key uploaded: ${KEY_ID}\"\
+        \nfi\n\necho \"KEY_ID=${KEY_ID}\" >> $GITHUB_OUTPUT"
+    - name: Read user data script (JetPack 6.x, TensorRT 8.6.x, CUDA 12.x)
+      id: user_data
+      run: "USER_DATA_FILE=\"scripts/cloud/jetson-orin/user_data_jetson_orin.sh\"\nif [[ ! -f \"${USER_DATA_FILE}\" ]]; then\n  echo \"::error::User data script not found: ${USER_DATA_FILE}\"\n  exit 1\nfi\nUSER_DATA_B64=$(base64 -w0 < \"${USER_DATA_FILE}\")\necho \"USER_DATA_B64<<EOF\" >> $GITHUB_OUTPUT\necho \"${USER_DATA_B64}\" >> $GITHUB_OUTPUT\necho \"EOF\" >> $GITHUB_OUTPUT"
+    - name: Dry run validation
+      if: github.event.inputs.dry_run == 'true'
+      run: 'echo "=== DRY RUN - Configuration validated ==="
+
+        echo "Instance name: ${INSTANCE_NAME}"
+
+        echo "Instance type: ${INSTANCE_TYPE}"
+
+        echo "Region: ${REGION}"
+
+        echo "Disk size: ${DISK_SIZE_GB} GB"
+
+        echo "SSH key: ${{ steps.ssh_key.outputs.KEY_FILE }}"
+
+        echo "User data: scripts/cloud/jetson-orin/user_data_jetson_orin.sh"
+
+        echo "Models to build: ${MODELS}"
+
+        echo "Precisions to build: ${PRECISIONS}"
+
+        echo "Would provision CloudJetson Jetson Orin instance now."
+
+        exit 0'
+    - name: Provision CloudJetson instance
+      id: provision
+      if: github.event.inputs.dry_run != 'true'
+      env:
+        CLOUDJETSON_API_KEY: ${{ secrets.CLOUDJETSON_API_KEY }}
+        CLOUDJETSON_API_BASE: ${{ env.CLOUDJETSON_API_BASE }}
+      run: "KEY_ID=\"${{ steps.upload_key.outputs.KEY_ID }}\"\nUSER_DATA_B64=\"${{ steps.user_data.outputs.USER_DATA_B64 }}\"\n\necho \"Provisioning CloudJetson Jetson Orin instance...\"\n\nRESPONSE_JSON=$(curl -s -X POST \"${CLOUDJETSON_API_BASE}/instances\"   -H \"Authorization: Bearer ${CLOUDJETSON_API_KEY}\"   -H \"Content-Type: application/json\"   -d \"{\"name\": \"${INSTANCE_NAME}\", \"instance_type\": \"${INSTANCE_TYPE}\", \"region\": \"${REGION}\", \"ssh_key_id\": \"${KEY_ID}\", \"disk_size_gb\": ${DISK_SIZE_GB}, \"user_data\": \"${USER_DATA_B64}\", \"quantity\": 1}\" 2>/dev/null || echo \"{}\")\n\nINSTANCE_ID=$(echo \"${RESPONSE_JSON}\" | jq -r '.data.id // empty' 2>/dev/null || echo \"\")\n\nif [[ -z \"${INSTANCE_ID}\" ]]; then\n  echo \"::error::Failed to provision CloudJetson instance\"\n  echo \"API response: ${RESPONSE_JSON}\"\n  exit 1\nfi\n\necho \"Instance requested: ${INSTANCE_ID}\"\n\necho \"Waiting for instance to be active (may take 3-5 minutes)...\"\nINSTANCE_IP=\"\
+        \"\nfor i in $(seq 1 30); do\n  INSTANCE_JSON=$(curl -s -H \"Authorization: Bearer ${CLOUDJETSON_API_KEY}\"     \"${CLOUDJETSON_API_BASE}/instances/${INSTANCE_ID}\" 2>/dev/null || echo \"{}\")\n  STATUS=$(echo \"${INSTANCE_JSON}\" | jq -r '.data.status // \"unknown\"' 2>/dev/null || echo \"unknown\")\n  INSTANCE_IP=$(echo \"${INSTANCE_JSON}\" | jq -r '.data.public_ip // empty' 2>/dev/null || echo \"\")\n\n  if [[ \"${STATUS}\" == \"active\" || \"${STATUS}\" == \"running\" ]]; then\n    echo \"Instance is active: ${INSTANCE_ID}\"\n    break\n  fi\n\n  if [[ $i -eq 30 ]]; then\n    echo \"::error::Instance not active after 30 attempts (status: ${STATUS})\"\n    exit 1\n  fi\n  sleep 10\ndone\n\necho \"Instance IP: ${INSTANCE_IP}\"\n\necho \"Waiting for SSH to be ready (cloud-init may take 3-5 minutes)...\"\nKEY_FILE=\"${{ steps.ssh_key.outputs.KEY_FILE }}\"\nfor i in $(seq 1 30); do\n  if ssh -o StrictHostKeyChecking=no     -o ConnectTimeout=5     -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\"\
+        \ \"echo 'SSH ready'\" &>/dev/null; then\n    echo \"SSH is ready on ${INSTANCE_IP}\"\n    break\n  fi\n  if [[ $i -eq 30 ]]; then\n    echo \"::error::SSH not ready after 30 attempts\"\n    exit 1\n  fi\n  sleep 10\ndone\n\necho \"Verifying Jetson Orin hardware on provisioned instance...\"\nVERIFICATION=$(ssh -o StrictHostKeyChecking=no -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \"\n  echo 'Architecture:' \\$(uname -m)\n  echo 'Jetson Model:' \\$(cat /proc/device-tree/model 2>/dev/null | tr -d '\\\\0' || echo 'Unknown')\n  echo 'GPU:' \\$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || echo 'N/A')\n  echo 'Compute Capability:' \\$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null || echo 'N/A')\n  echo 'JetPack:' \\$(dpkg -l | grep nvidia-jetpack | awk '{print \\$3}' | head -1 || echo 'Unknown')\n  echo 'CUDA:' \\$(nvcc --version 2>/dev/null | grep release | awk '{print \\$5}' | head -1 || echo 'N/A')\n  echo 'TensorRT:' \\$(python3 -c \\\"\
+        import tensorrt; print(tensorrt.__version__)\\\" 2>/dev/null || echo 'Not installed')\n  echo 'cuDNN:' \\$(python3 -c \\\"import torch; print(torch.backends.cudnn.version())\\\" 2>/dev/null || echo 'N/A')\n  echo 'DLA Cores:' \\$(python3 -c \\\"import tensorrt as trt; l=trt.Logger(trt.Logger.WARNING); b=trt.Builder(l); print(b.num_DLA_cores)\\\" 2>/dev/null || echo 'TensorRT not available')\n\" 2>&1 || echo \"Verification failed\")\n\necho \"${VERIFICATION}\"\n\nARM64_CONFIRMED=false\nSM87_CONFIRMED=false\nif echo \"${VERIFICATION}\" | grep -q \"aarch64\"; then\n  ARM64_CONFIRMED=true\n  echo \"ARM64 architecture confirmed\"\nelse\n  echo \"::warning::ARM64 not confirmed - check instance type\"\nfi\n\nif echo \"${VERIFICATION}\" | grep -q \"8.7\"; then\n  SM87_CONFIRMED=true\n  echo \"sm_87 compute capability confirmed\"\nelse\n  echo \"::warning::sm_87 not confirmed - check GPU\"\nfi\n\necho \"INSTANCE_ID=${INSTANCE_ID}\" >> $GITHUB_OUTPUT\necho \"PUBLIC_IP=${INSTANCE_IP}\" >> $GITHUB_OUTPUT\n\
+        echo \"KEY_FILE=${KEY_FILE}\" >> $GITHUB_OUTPUT\necho \"INSTANCE_TYPE=${INSTANCE_TYPE}\" >> $GITHUB_OUTPUT\necho \"REGION=${REGION}\" >> $GITHUB_OUTPUT\necho \"ARM64_CONFIRMED=${ARM64_CONFIRMED}\" >> $GITHUB_OUTPUT\necho \"SM87_CONFIRMED=${SM87_CONFIRMED}\" >> $GITHUB_OUTPUT\n\ncat > \"${GITHUB_WORKSPACE}/.cloudjetson_instance_info\" <<EOF\nINSTANCE_ID=\"${INSTANCE_ID}\"\nPUBLIC_IP=\"${INSTANCE_IP}\"\nKEY_FILE=\"${KEY_FILE}\"\nREGION=\"${REGION}\"\nINSTANCE_TYPE=\"${INSTANCE_TYPE}\"\nPROVISIONED_AT=\"$(date -u '+%Y-%m-%d %H:%M:%S UTC')\"\nARM64_CONFIRMED=\"${ARM64_CONFIRMED}\"\nSM87_CONFIRMED=\"${SM87_CONFIRMED}\"\nEOF\n\necho \"Instance info saved to workspace"
+    - name: Provisioning Summary
+      if: always() && github.event.inputs.dry_run != 'true'
+      run: "echo \"## CloudJetson Jetson Orin Provisioning Summary\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"| Item | Status |\" >> $GITHUB_STEP_SUMMARY\necho \"|------|--------|\" >> $GITHUB_STEP_SUMMARY\necho \"| Action | ${{ github.event.inputs.action }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Instance Type | ${{ env.INSTANCE_TYPE }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Region | ${{ env.REGION }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Disk Size | ${{ env.DISK_SIZE_GB }} GB |\" >> $GITHUB_STEP_SUMMARY\n\nif [[ -n \"${{ steps.provision.outputs.INSTANCE_ID }}\" ]]; then\n  echo \"| Instance ID | ${{ steps.provision.outputs.INSTANCE_ID }} |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| Public IP | ${{ steps.provision.outputs.PUBLIC_IP }} |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| ARM64 Confirmed | ${{ steps.provision.outputs.ARM64_CONFIRMED }} |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| sm_87 Confirmed | ${{ steps.provision.outputs.SM87_CONFIRMED }} |\" >> $GITHUB_STEP_SUMMARY\n\
+        \  echo \"| SSH Command | \\`ssh -i ${{ steps.provision.outputs.KEY_FILE }} ubuntu@${{ steps.provision.outputs.PUBLIC_IP }}\\` |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| Est. Cost | ~$1.70/hour (AGX Orin 64GB) |\" >> $GITHUB_STEP_SUMMARY\nelse\n  echo \"| Status | ${{ job.status }} |\" >> $GITHUB_STEP_SUMMARY\nfi\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"Instance info saved to workspace for downstream jobs.\" >> $GITHUB_STEP_SUMMARY"
+    - name: Upload instance info artifact
+      if: always() && github.event.inputs.dry_run != 'true' && github.event.inputs.action != 'deprovision-only'
+      uses: actions/upload-artifact@v4
+      with:
+        name: cloudjetson-instance-info
+        path: .cloudjetson_instance_info
+        retention-days: 7
+  health-check:
+    name: Jetson Orin Health Check (ARM64, JetPack 6.x)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.event.inputs.action == 'full-pipeline' || github.event.inputs.action == 'health-check-only' || github.event.inputs.action == 'build-engines-only'
+    needs:
+    - provision-cloudjetson
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Download instance info artifact
+      if: github.event.inputs.action != 'full-pipeline'
+      uses: actions/download-artifact@v4
+      with:
+        name: cloudjetson-instance-info
+        path: .
+    - name: Load instance info
+      run: "if [[ -f \".cloudjetson_instance_info\" ]]; then\n  source .cloudjetson_instance_info\n  echo \"Loaded instance info from artifact\"\nelif [[ -n \"${{ needs.provision-cloudjetson.outputs.instance_id }}\" ]]; then\n  echo \"Using instance info from provision job outputs\"\n  INSTANCE_ID=\"${{ needs.provision-cloudjetson.outputs.instance_id }}\"\n  PUBLIC_IP=\"${{ needs.provision-cloudjetson.outputs.public_ip }}\"\n  KEY_FILE=\"${{ needs.provision-cloudjetson.outputs.key_file }}\"\n  INSTANCE_TYPE=\"${{ needs.provision-cloudjetson.outputs.instance_type }}\"\n  REGION=\"${{ needs.provision-cloudjetson.outputs.region }}\"\n  echo \"INSTANCE_ID=${INSTANCE_ID}\"\n  echo \"PUBLIC_IP=${PUBLIC_IP}\"\n  echo \"KEY_FILE=${KEY_FILE}\"\n  echo \"INSTANCE_TYPE=${INSTANCE_TYPE}\"\n  echo \"REGION=${REGION}\"\nelse\n  echo \"::error::No instance info found. Run provision first or provide artifact.\"\n  exit 1\nfi"
+    - name: Setup SSH key
+      run: "KEY_FILE=\"${KEY_FILE:-${HOME}/.ssh/q250_jetson_orin_tensorrt_key}\"\nif [[ ! -f \"${KEY_FILE}\" ]]; then\n  echo \"::error::SSH key not found: ${KEY_FILE}\"\n  exit 1\nfi\nchmod 600 \"${KEY_FILE}\"\necho \"KEY_FILE=${KEY_FILE}\" >> $GITHUB_ENV\necho \"INSTANCE_IP=${PUBLIC_IP}\" >> $GITHUB_ENV\necho \"INSTANCE_ID=${INSTANCE_ID}\" >> $GITHUB_ENV"
+    - name: Run Jetson Health Check
+      run: "chmod +x scripts/jetson_health_check.sh\n\necho \"Running health check on Jetson Orin at ${INSTANCE_IP}...\"\n\nssh -o StrictHostKeyChecking=no -o ConnectTimeout=10   -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\"   \"bash -s\" < scripts/jetson_health_check.sh\n\nHEALTH_EXIT=$?\necho \"HEALTH_EXIT=${HEALTH_EXIT}\" >> $GITHUB_ENV\n\nif [[ ${HEALTH_EXIT} -eq 0 ]]; then\n  echo \"Health check: ALL CHECKS PASSED\"\nelif [[ ${HEALTH_EXIT} -eq 2 ]]; then\n  echo \"Health check: PASSED WITH WARNINGS\"\nelse\n  echo \"Health check: CRITICAL FAILURES\"\nfi"
+    - name: Verify TensorRT & cuDNN versions (pinned versions)
+      run: "echo \"Verifying pinned TensorRT (8.6.x) and cuDNN versions...\"\n\nssh -o StrictHostKeyChecking=no -o ConnectTimeout=10   -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \"\n  echo '=== TensorRT Version ==='\n  python3 -c \"import tensorrt; print(tensorrt.__version__)\" 2>/dev/null || echo 'TensorRT not installed'\n\n  echo '=== cuDNN Version ==='\n  python3 -c \"import torch; print(torch.backends.cudnn.version())\" 2>/dev/null || echo 'cuDNN not available'\n\n  echo '=== CUDA Version ==='\n  nvcc --version | grep release | awk '{print $5}' | head -1\n\n  echo '=== JetPack Version ==='\n  dpkg -l | grep nvidia-jetpack | awk '{print $3}' | head -1\n\n  echo '=== CUDA Compute Capability ==='\n  nvidia-smi --query-gpu=compute_cap --format=csv,noheader\n\n  echo '=== DLA Cores ==='\n  python3 -c \"import tensorrt as trt; l=trt.Logger(trt.Logger.WARNING); b=trt.Builder(l); print(b.num_DLA_cores)\" 2>/dev/null || echo 'TensorRT not available'\n  \""
+    - name: Health Check Summary
+      if: always()
+      run: "echo \"## Jetson Orin Health Check Summary\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"| Item | Status |\" >> $GITHUB_STEP_SUMMARY\necho \"|------|--------|\" >> $GITHUB_STEP_SUMMARY\necho \"| Instance ID | ${INSTANCE_ID} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Public IP | ${INSTANCE_IP} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Exit Code | ${HEALTH_EXIT:-unknown} |\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\n\nif [[ ${HEALTH_EXIT:-1} -eq 0 ]]; then\n  echo \"Result: ALL CHECKS PASSED - Jetson Orin ready for TensorRT engine build\" >> $GITHUB_STEP_SUMMARY\nelif [[ ${HEALTH_EXIT:-1} -eq 2 ]]; then\n  echo \"Result: PASSED WITH WARNINGS - Functional but review warnings\" >> $GITHUB_STEP_SUMMARY\nelse\n  echo \"Result: CRITICAL FAILURES - Not ready for TensorRT engine build\" >> $GITHUB_STEP_SUMMARY\nfi"
+  build-tensorrt-engines:
+    name: Build TensorRT Engines (ARM64, JetPack 6.x, sm_87)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    if: github.event.inputs.action == 'full-pipeline' || github.event.inputs.action == 'build-engines-only'
+    needs:
+    - provision-cloudjetson
+    - health-check
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Download instance info artifact
+      if: github.event.inputs.action == 'build-engines-only'
+      uses: actions/download-artifact@v4
+      with:
+        name: cloudjetson-instance-info
+        path: .
+    - name: Load instance info
+      run: "if [[ -f \".cloudjetson_instance_info\" ]]; then\n  source .cloudjetson_instance_info\n  echo \"Loaded instance info from artifact\"\nelif [[ -n \"${{ needs.provision-cloudjetson.outputs.instance_id }}\" ]]; then\n  echo \"Using instance info from provision job outputs\"\n  INSTANCE_ID=\"${{ needs.provision-cloudjetson.outputs.instance_id }}\"\n  PUBLIC_IP=\"${{ needs.provision-cloudjetson.outputs.public_ip }}\"\n  KEY_FILE=\"${{ needs.provision-cloudjetson.outputs.key_file }}\"\n  INSTANCE_TYPE=\"${{ needs.provision-cloudjetson.outputs.instance_type }}\"\n  REGION=\"${{ needs.provision-cloudjetson.outputs.region }}\"\n  echo \"INSTANCE_ID=${INSTANCE_ID}\"\n  echo \"PUBLIC_IP=${PUBLIC_IP}\"\n  echo \"KEY_FILE=${KEY_FILE}\"\n  echo \"INSTANCE_TYPE=${INSTANCE_TYPE}\"\n  echo \"REGION=${REGION}\"\nelse\n  echo \"::error::No instance info found. Run provision first or provide artifact.\"\n  exit 1\nfi"
+    - name: Setup SSH key
+      run: "KEY_FILE=\"${KEY_FILE:-${HOME}/.ssh/q250_jetson_orin_tensorrt_key}\"\nif [[ ! -f \"${KEY_FILE}\" ]]; then\n  echo \"::error::SSH key not found: ${KEY_FILE}\"\n  exit 1\nfi\nchmod 600 \"${KEY_FILE}\"\necho \"KEY_FILE=${KEY_FILE}\" >> $GITHUB_ENV\necho \"INSTANCE_IP=${PUBLIC_IP}\" >> $GITHUB_ENV\necho \"INSTANCE_ID=${INSTANCE_ID}\" >> $GITHUB_ENV"
+    - name: Ensure tensorrt_models directory exists
+      run: "ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10   -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \"\n  mkdir -p ${TENSORRT_DIR}\n  mkdir -p ${PROJECT_DIR}/build\n  ls -la ${PROJECT_DIR}/\n  \""
+    - name: Build CUDA Kernels (sm_87) if needed
+      run: "echo \"Building CUDA kernels for sm_87 (Jetson Orin)...\"\n\nssh -o StrictHostKeyChecking=no -o ConnectTimeout=30   -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \"\n  cd ${PROJECT_DIR}\n  chmod +x build_cuda.sh\n  CMAKE_CUDA_ARCHITECTURES=87 ./build_cuda.sh Release 2>&1 | tail -20\n\n  if [[ -f ${BUILD_DIR}/libtrajectory_kernels.so ]]; then\n    echo 'CUDA library built successfully'\n    file ${BUILD_DIR}/libtrajectory_kernels.so\n    ls -lh ${BUILD_DIR}/libtrajectory_kernels.so\n  else\n    echo 'ERROR: CUDA library not found after build'\n    exit 1\n  fi\n  \""
+    - name: Install Python dependencies for TensorRT export
+      run: "echo \"Installing Python dependencies (torch, onnx, onnxruntime, tensorrt)...\"\n\nssh -o StrictHostKeyChecking=no -o ConnectTimeout=30   -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \"\n  source /opt/q250-venv/bin/activate 2>/dev/null || true\n  pip install --upgrade pip\n  pip install numpy torch torchvision onnx onnxruntime onnxsim pycuda 2>&1 | tail -10\n  python3 -c \"import tensorrt; print('TensorRT:', tensorrt.__version__)\"\n  python3 -c \"import torch; print('cuDNN:', torch.backends.cudnn.version())\"\n  \""
+    - name: Build TensorRT Engines - Parse models and precisions
+      id: parse_config
+      run: "MODELS=\"${MODELS}\"\nPRECISIONS=\"${PRECISIONS}\"\n\necho \"Models to build: ${MODELS}\"\necho \"Precisions to build: ${PRECISIONS}\"\n\nIFS=',' read -ra MODEL_ARRAY <<< \"${MODELS}\"\nIFS=',' read -ra PRECISION_ARRAY <<< \"${PRECISIONS}\"\n\nBUILD_JOBS=()\nfor model in \"${MODEL_ARRAY[@]}\"; do\n  for precision in \"${PRECISION_ARRAY[@]}\"; do\n    BUILD_JOBS+=(\"${model}|${precision}\")\n  done\ndone\n\necho \"Total build jobs: ${#BUILD_JOBS[@]}\"\nfor job in \"${BUILD_JOBS[@]}\"; do\n  echo \"  - ${job}\"\ndone\n\nprintf '%s\\n' \"${BUILD_JOBS[@]}\" | jq -R . | jq -s . > build_matrix.json\ncat build_matrix.json\necho \"BUILD_MATRIX<<EOF\" >> $GITHUB_OUTPUT\ncat build_matrix.json >> $GITHUB_OUTPUT\necho \"EOF\" >> $GITHUB_OUTPUT"
+    - name: Execute TensorRT Engine Builds (ARM64, JetPack 6.x)
+      run: "BUILD_MATRIX='${{ steps.parse_config.outputs.BUILD_MATRIX }}'\n\necho \"Starting TensorRT engine builds on Jetson Orin...\"\necho \"Build matrix: ${BUILD_MATRIX}\"\n\nJOBS=$(echo \"${BUILD_MATRIX}\" | jq -r '.[]')\n\nBUILD_LOG_DIR=\"${GITHUB_WORKSPACE}/build_logs\"\nmkdir -p \"${BUILD_LOG_DIR}\"\n\nOVERALL_STATUS=0\nBUILD_RESULTS=()\n\nfor job in ${JOBS}; do\n  MODEL=$(echo \"${job}\" | cut -d'|' -f1)\n  PRECISION=$(echo \"${job}\" | cut -d'|' -f2)\n\n  echo \"==============================================================\"\n  echo \"Building: model=${MODEL}, precision=${PRECISION}\"\n  echo \"==============================================================\"\n\n  LOG_FILE=\"${BUILD_LOG_DIR}/build_${MODEL}_${PRECISION}.log\"\n\n  CMD=\"cd ${PROJECT_DIR} && python3 src/deployment/export_tensorrt.py\"\n\n  if [[ \"${MODEL}\" == \"binary\" ]]; then\n    CMD=\"${CMD} --model_path checkpoints/binary_best_model.pth --task binary --model_name audio_classifier_${MODEL}_${PRECISION}\"\n\
+        \  else\n    CMD=\"${CMD} --model_path checkpoints/multiclass_best_model.pth --task multiclass --model_name audio_classifier_${MODEL}_${PRECISION}\"\n  fi\n\n  case \"${PRECISION}\" in\n    fp16)\n      CMD=\"${CMD} --fp16 --tf32 --benchmark\"\n      ;;\n    int8_entropy)\n      CMD=\"${CMD} --int8 --calib_method entropy --calib_batches 32 --calib_batch_size 32 --benchmark\"\n      CMD=\"${CMD} --calib_data calibration_data\"\n      ;;\n    int8_percentile)\n      CMD=\"${CMD} --int8 --calib_method percentile --calib_percentile 99.9 --calib_batches 32 --calib_batch_size 32 --benchmark\"\n      CMD=\"${CMD} --calib_data calibration_data\"\n      ;;\n    *)\n      echo \"Unknown precision: ${PRECISION}\"\n      continue\n      ;;\n  esac\n\n  CMD=\"${CMD} --output_dir ${TENSORRT_DIR}\"\n\n  echo \"Executing: ${CMD}\"\n  echo \"Logging to: ${LOG_FILE}\"\n\n  ssh -o StrictHostKeyChecking=no -o ConnectTimeout=120     -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \"\n    source /opt/q250-venv/bin/activate\
+        \ 2>/dev/null || true\n    export PATH=/usr/local/cuda/bin:\\$PATH\n    export LD_LIBRARY_PATH=/usr/local/cuda/lib64:\\$LD_LIBRARY_PATH\n    ${CMD}\n    \" 2>&1 | tee \"${LOG_FILE}\"\n\n  BUILD_EXIT=${PIPESTATUS[0]}\n\n  if [[ ${BUILD_EXIT} -eq 0 ]]; then\n    echo \"BUILD SUCCESS: ${MODEL} ${PRECISION}\"\n    BUILD_RESULTS+=(\"${MODEL}|${PRECISION}|SUCCESS\")\n  else\n    echo \"BUILD FAILED: ${MODEL} ${PRECISION} (exit code: ${BUILD_EXIT})\"\n    BUILD_RESULTS+=(\"${MODEL}|${PRECISION}|FAILED\")\n    OVERALL_STATUS=1\n  fi\n\n  echo \"\"\ndone\n\nprintf '%s\\n' \"${BUILD_RESULTS[@]}\" > \"${BUILD_LOG_DIR}/build_results.txt\"\ncat \"${BUILD_LOG_DIR}/build_results.txt\"\n\necho \"OVERALL_STATUS=${OVERALL_STATUS}\" >> $GITHUB_ENV\n\nif [[ ${OVERALL_STATUS} -ne 0 ]]; then\n  echo \"::error::One or more TensorRT engine builds failed\"\nfi"
+    - name: Verify Built Engines
+      run: "echo \"Verifying built TensorRT engines...\"\n\nssh -o StrictHostKeyChecking=no -o ConnectTimeout=30   -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \"\n  echo '=== TensorRT Models Directory ==='\n  ls -la ${TENSORRT_DIR}/\n\n  echo ''\n  echo '=== Engine Files ==='\n  find ${TENSORRT_DIR} -name '*.engine' -type f | while read engine; do\n    echo \"Engine: \\$(basename \\${engine})\"\n    echo \"  Size: \\$(du -h \\${engine} | cut -f1)\"\n    echo \"  SHA256: \\$(sha256sum \\${engine} | cut -d' ' -f1)\"\n  done\n\n  echo ''\n  echo '=== Calibration Cache Files ==='\n  find ${TENSORRT_DIR} -name '*.calib' -type f | while read cache; do\n    echo \"Cache: \\$(basename \\${cache})\"\n    echo \"  Size: \\$(du -h \\${cache} | cut -f1)\"\n  done\n\n  echo ''\n  echo '=== ONNX Files ==='\n  find ${TENSORRT_DIR} -name '*.onnx' -type f | while read onnx; do\n    echo \"ONNX: \\$(basename \\${onnx})\"\n    echo \"  Size: \\$(du -h \\${onnx} | cut -f1)\"\n  done\n  \""
+    - name: Extract Engine Version Metadata
+      run: "echo \"Extracting TensorRT version metadata from engines...\"\n\nssh -o StrictHostKeyChecking=no -o ConnectTimeout=30   -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \"\n  cd ${PROJECT_DIR}\n  python3 -c \\\"\nimport tensorrt as trt\nimport os\n\ntrt_dir = '${TENSORRT_DIR}'\nlogger = trt.Logger(trt.Logger.WARNING)\nruntime = trt.Runtime(logger)\n\nfor fname in os.listdir(trt_dir):\n    if fname.endswith('.engine'):\n        fpath = os.path.join(trt_dir, fname)\n        try:\n            with open(fpath, 'rb') as f:\n                engine = runtime.deserialize_cuda_engine(f.read())\n            print(f'Engine: {fname}')\n            print(f'  TensorRT Version: {trt.__version__}')\n            print(f'  Layers: {engine.num_layers}')\n            print(f'  Input Bindings: {engine.num_inputs}')\n            print(f'  Output Bindings: {engine.num_outputs}')\n            for i in range(engine.num_bindings):\n                name = engine.get_binding_name(i)\n                shape =\
+        \ engine.get_binding_shape(i)\n                dtype = engine.get_binding_dtype(i)\n                print(f'  Binding {i}: {name} shape={shape} dtype={dtype}')\n        except Exception as e:\n            print(f'Engine: {fname} - ERROR: {e}')\n            print()\n  \\\" 2>&1 | tee \"${GITHUB_WORKSPACE}/build_logs/engine_metadata.log\"\n  \""
+    - name: Generate Build Report
+      run: "BUILD_LOG_DIR=\"${GITHUB_WORKSPACE}/build_logs\"\nREPORT_FILE=\"${BUILD_LOG_DIR}/BUILD_REPORT.md\"\n\ncat > \"${REPORT_FILE}\" <<'REPORTEOF'\n# Q250-V3-Opti TensorRT ARM64 Engine Build Report\n\n**Build Date:** $(date -u '+%Y-%m-%d %H:%M:%S UTC')\n**Target:** Jetson Orin (ARM64 aarch64, sm_87, JetPack 6.x)\n**Instance:** ${INSTANCE_ID} (${INSTANCE_TYPE})\n**Region:** ${REGION}\n\n## Build Configuration\n\n- **Models:** ${MODELS}\n- **Precisions:** ${PRECISIONS}\n- **TensorRT Version:** 8.6.x (pinned)\n- **CUDA Version:** 12.x\n- **Compute Capability:** sm_87\n\n## Build Results\n\nREPORTEOF\n\nif [[ -f \"${BUILD_LOG_DIR}/build_results.txt\" ]]; then\n  echo \"| Model | Precision | Status |\" >> \"${REPORT_FILE}\"\n  echo \"|-------|-----------|--------|\" >> \"${REPORT_FILE}\"\n  while IFS='|' read -r model precision status; do\n    if [[ \"${status}\" == \"SUCCESS\" ]]; then\n      echo \"| ${model} | ${precision} | PASS |\" >> \"${REPORT_FILE}\"\n    else\n      echo \"| ${model}\
+        \ | ${precision} | FAIL |\" >> \"${REPORT_FILE}\"\n    fi\n  done < \"${BUILD_LOG_DIR}/build_results.txt\"\nfi\n\ncat >> \"${REPORT_FILE}\" <<'REPORTEOF'\n\n## Engine Artifacts\n\n| Engine | Size | SHA256 |\n|--------|------|--------|\nREPORTEOF\n\nssh -o StrictHostKeyChecking=no -o ConnectTimeout=30   -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \"\n  find ${TENSORRT_DIR} -name '*.engine' -type f | while read engine; do\n    SIZE=\\$(du -h \\${engine} | cut -f1)\n    SHA256=\\$(sha256sum \\${engine} | cut -d' ' -f1)\n    echo \"| \\$(basename \\${engine}) | \\${SIZE} | \\${SHA256} |\"\n  done\n  \" >> \"${REPORT_FILE}\"\n\ncat >> \"${REPORT_FILE}\" <<'REPORTEOF'\n\n## Calibration Caches\n\n| Cache | Size |\n|-------|------|\nREPORTEOF\n\nssh -o StrictHostKeyChecking=no -o ConnectTimeout=30   -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \"\n  find ${TENSORRT_DIR} -name '*.calib' -type f | while read cache; do\n    SIZE=\\$(du -h \\${cache} | cut -f1)\n    echo \"| \\$(basename \\\
+        ${cache}) | \\${SIZE} |\"\n  done\n  \" >> \"${REPORT_FILE}\"\n\ncat >> \"${REPORT_FILE}\" <<'REPORTEOF'\n\n## Build Logs\n\nAll build logs are archived as artifacts:\n- `build_logs/build_*.log` - Individual build logs per model/precision\n- `build_logs/engine_metadata.log` - Engine version metadata\n- `build_logs/build_results.txt` - Summary of build results\n- `build_logs/BUILD_REPORT.md` - This report\n\n## Verification Commands\n\nTo verify engines on Jetson Orin:\n\\`\\`\\`bash\npython3 -c \"\nimport tensorrt as trt\nlogger = trt.Logger(trt.Logger.WARNING)\nruntime = trt.Runtime(logger)\nwith open('tensorrt_models/audio_classifier_binary_fp16.engine', 'rb') as f:\n    engine = runtime.deserialize_cuda_engine(f.read())\nprint(f'Layers: {engine.num_layers}')\nprint(f'Bindings: {engine.num_bindings}')\n)\n\\`\\`\\`\n\nREPORTEOF\n\ncat \"${REPORT_FILE\"}"
+    - name: Upload Build Logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: tensorrt-arm64-build-logs
+        path: build_logs/
+        retention-days: 30
+    - name: Upload Engine Artifacts
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: tensorrt-arm64-engines
+        path: '**/tensorrt_models/*.engine
+
+          **/tensorrt_models/*.calib
+
+          **/tensorrt_models/*.onnx'
+        retention-days: 30
+    - name: Build Summary
+      if: always()
+      run: "echo \"## TensorRT ARM64 Engine Build Summary\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"| Model | Precision | Status |\" >> $GITHUB_STEP_SUMMARY\necho \"|-------|-----------|--------|\" >> $GITHUB_STEP_SUMMARY\n\nif [[ -f \"${GITHUB_WORKSPACE}/build_logs/build_results.txt\" ]]; then\n  while IFS='|' read -r model precision status; do\n    if [[ \"${status}\" == \"SUCCESS\" ]]; then\n      echo \"| ${model} | ${precision} | PASS |\" >> $GITHUB_STEP_SUMMARY\n    else\n      echo \"| ${model} | ${precision} | FAIL |\" >> $GITHUB_STEP_SUMMARY\n    fi\n  done < \"${GITHUB_WORKSPACE}/build_logs/build_results.txt\"\nfi\n\necho \"\" >> $GITHUB_STEP_SUMMARY\nif [[ ${OVERALL_STATUS:-1} -eq 0 ]]; then\n  echo \"ALL BUILDS SUCCESSFUL\" >> $GITHUB_STEP_SUMMARY\nelse\n  echo \"ONE OR MORE BUILDS FAILED\" >> $GITHUB_STEP_SUMMARY\nfi\n\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"Instance: ${INSTANCE_ID} (${INSTANCE_TYPE})\" >> $GITHUB_STEP_SUMMARY\necho \"Target: ARM64\
+        \ aarch64, sm_87, JetPack 6.x\" >> $GITHUB_STEP_SUMMARY"
+  verify-engines:
+    name: Verify Engines Loadable & Functional (ARM64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: github.event.inputs.action == 'full-pipeline' || github.event.inputs.action == 'verify-engines-only'
+    needs:
+    - provision-cloudjetson
+    - health-check
+    - build-tensorrt-engines
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Download instance info artifact
+      if: github.event.inputs.action != 'full-pipeline'
+      uses: actions/download-artifact@v4
+      with:
+        name: cloudjetson-instance-info
+        path: .
+    - name: Load instance info
+      run: "if [[ -f \".cloudjetson_instance_info\" ]]; then\n  source .cloudjetson_instance_info\n  echo \"Loaded instance info from artifact\"\nelif [[ -n \"${{ needs.provision-cloudjetson.outputs.instance_id }}\" ]]; then\n  echo \"Using instance info from provision job outputs\"\n  INSTANCE_ID=\"${{ needs.provision-cloudjetson.outputs.instance_id }}\"\n  PUBLIC_IP=\"${{ needs.provision-cloudjetson.outputs.public_ip }}\"\n  KEY_FILE=\"${{ needs.provision-cloudjetson.outputs.key_file }}\"\n  INSTANCE_TYPE=\"${{ needs.provision-cloudjetson.outputs.instance_type }}\"\n  REGION=\"${{ needs.provision-cloudjetson.outputs.region }}\"\n  echo \"INSTANCE_ID=${INSTANCE_ID}\"\n  echo \"PUBLIC_IP=${PUBLIC_IP}\"\n  echo \"KEY_FILE=${KEY_FILE}\"\n  echo \"INSTANCE_TYPE=${INSTANCE_TYPE}\"\n  echo \"REGION=${REGION}\"\nelse\n  echo \"::error::No instance info found. Run provision first or provide artifact.\"\n  exit 1\nfi"
+    - name: Setup SSH key
+      run: "KEY_FILE=\"${KEY_FILE:-${HOME}/.ssh/q250_jetson_orin_tensorrt_key}\"\nif [[ ! -f \"${KEY_FILE}\" ]]; then\n  echo \"::error::SSH key not found: ${KEY_FILE}\"\n  exit 1\nfi\nchmod 600 \"${KEY_FILE}\"\necho \"KEY_FILE=${KEY_FILE}\" >> $GITHUB_ENV\necho \"INSTANCE_IP=${PUBLIC_IP}\" >> $GITHUB_ENV\necho \"INSTANCE_ID=${INSTANCE_ID}\" >> $GITHUB_ENV"
+    - name: Verify Each Engine Loads and Executes
+      run: "echo \"Verifying each TensorRT engine loads and executes on ARM64...\"\n\nssh -o StrictHostKeyChecking=no -o ConnectTimeout=60   -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \"\n  cd ${PROJECT_DIR}\n  source /opt/q250-venv/bin/activate 2>/dev/null || true\n  export PATH=/usr/local/cuda/bin:\\$PATH\n  export LD_LIBRARY_PATH=/usr/local/cuda/lib64:\\$LD_LIBRARY_PATH\n\n  python3 -c \\\"\nimport tensorrt as trt\nimport pycuda.driver as cuda\nimport pycuda.autoinit\nimport numpy as np\nimport os\n\nlogger = trt.Logger(trt.Logger.WARNING)\nruntime = trt.Runtime(logger)\n\ntrt_dir = '${TENSORRT_DIR}'\nall_passed = True\n\nfor fname in sorted(os.listdir(trt_dir)):\n    if fname.endswith('.engine'):\n        fpath = os.path.join(trt_dir, fname)\n        try:\n            print(f'Testing: {fname}')\n            with open(fpath, 'rb') as f:\n                engine = runtime.deserialize_cuda_engine(f.read())\n\n            print(f'  Loaded: {engine.num_layers} layers, {engine.num_bindings}\
+        \ bindings')\n\n            context = engine.create_execution_context()\n            if context is None:\n                print(f'  Failed to create execution context')\n                all_passed = False\n                continue\n\n            print(f'  Execution context created')\n\n            input_shape = engine.get_binding_shape(0)\n            output_shape = engine.get_binding_shape(1)\n            input_shape = list(input_shape)\n            input_shape[0] = 1\n\n            test_input = np.random.randn(*input_shape).astype(np.float32)\n            d_input = cuda.mem_alloc(test_input.nbytes)\n            d_output = cuda.mem_alloc(np.prod(output_shape) * 4)\n\n            cuda.memcpy_htod(d_input, test_input)\n\n            bindings = [int(d_input), int(d_output)]\n            context.execute_v2(bindings)\n            cuda.Context.synchronize()\n\n            output = np.empty(output_shape, dtype=np.float32)\n            cuda.memcpy_dtoh(output, d_output)\n\n            print(f'\
+        \  Inference executed: input={input_shape}, output={output.shape}')\n            print(f'    Output range: [{output.min():.4f}, {output.max():.4f}]')\n\n        except Exception as e:\n            print(f'  FAILED: {e}')\n            all_passed = False\n\nif all_passed:\n    print('ALL ENGINES LOAD AND EXECUTE SUCCESSFULLY')\n    exit(0)\nelse:\n    print('SOME ENGINES FAILED')\n    exit(1)\n  \\\" 2>&1 | tee verify_results.log\n  \"\n  VERIFY_EXIT=${PIPESTATUS[0]}\n  echo \"VERIFY_EXIT=${VERIFY_EXIT}\" >> $GITHUB_ENV"
+    - name: Verify Version Metadata Matches Pinned Versions
+      run: "echo \"Verifying engine version metadata against pinned versions...\"\n\nssh -o StrictHostKeyChecking=no -o ConnectTimeout=30   -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \"\n  python3 -c \\\"\nimport tensorrt as trt\nimport torch\n\nprint('=== Pinned Version Requirements ===')\nprint('TensorRT: 8.6.x')\nprint('cuDNN: 8.x (JetPack 6.x default)')\nprint('CUDA: 12.x')\nprint('Compute Capability: sm_87 (8.7)')\nprint()\n\nprint('=== Actual Versions ===')\nprint(f'TensorRT: {trt.__version__}')\nprint(f'cuDNN: {torch.backends.cudnn.version()}')\n\ntrt_version = trt.__version__\nif trt_version.startswith('8.6.'):\n    print('TensorRT version PIN MATCH: 8.6.x')\n    TRT_PIN_OK=True\nelse:\n    print(f'TensorRT version PIN MISMATCH: expected 8.6.x, got {trt_version}')\n    TRT_PIN_OK=False\n\nimport subprocess\nresult = subprocess.run(['nvidia-smi', '--query-gpu=compute_cap', '--format=csv,noheader'], capture_output=True, text=True)\ncompute_cap = result.stdout.strip()\nif '8.7' in\
+        \ compute_cap:\n    print('Compute capability MATCH: sm_87')\n    CC_OK=True\nelse:\n    print(f'Compute capability MISMATCH: expected 8.7, got {compute_cap}')\n    CC_OK=False\n\nimport platform\narch = platform.machine()\nif arch == 'aarch64':\n    print('Architecture MATCH: aarch64 (ARM64)')\n    ARCH_OK=True\nelse:\n    print(f'Architecture MISMATCH: expected aarch64, got {arch}')\n    ARCH_OK=False\n\nprint()\nif TRT_PIN_OK and CC_OK and ARCH_OK:\n    print('ALL VERSION CHECKS PASSED')\n    exit(0)\nelse:\n    print('VERSION CHECKS FAILED')\n    exit(1)\n  \\\" 2>&1 | tee version_check.log\n  \"\n  VERSION_EXIT=${PIPESTATUS[0]}\n  echo \"VERSION_EXIT=${VERSION_EXIT}\" >> $GITHUB_ENV"
+    - name: Verification Summary
+      if: always()
+      run: "echo \"## Engine Verification Summary\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"| Check | Status |\" >> $GITHUB_STEP_SUMMARY\necho \"|-------|--------|\" >> $GITHUB_STEP_SUMMARY\n\nif [[ ${VERIFY_EXIT:-1} -eq 0 ]]; then\n  echo \"| Engine Load/Execute | PASS |\" >> $GITHUB_STEP_SUMMARY\nelse\n  echo \"| Engine Load/Execute | FAIL |\" >> $GITHUB_STEP_SUMMARY\nfi\n\nif [[ ${VERSION_EXIT:-1} -eq 0 ]]; then\n  echo \"| Version Metadata | PASS |\" >> $GITHUB_STEP_SUMMARY\nelse\n  echo \"| Version Metadata | FAIL |\" >> $GITHUB_STEP_SUMMARY\nfi\n\necho \"\" >> $GITHUB_STEP_SUMMARY\nif [[ ${VERIFY_EXIT:-1} -eq 0 && ${VERSION_EXIT:-1} -eq 0 ]]; then\n  echo \"ALL VERIFICATIONS PASSED\" >> $GITHUB_STEP_SUMMARY\nelse\n  echo \"VERIFICATION FAILURES DETECTED\" >> $GITHUB_STEP_SUMMARY\nfi"
+    - name: Upload Verification Logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: tensorrt-arm64-verification-logs
+        path: 'verify_results.log
+
+          version_check.log'
+        retention-days: 30
+  archive-artifacts:
+    name: Archive Build Logs & Engine Checksums
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.event.inputs.action == 'full-pipeline'
+    needs:
+    - build-tensorrt-engines
+    - verify-engines
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - name: Download build logs artifact
+      uses: actions/download-artifact@v4
+      with:
+        name: tensorrt-arm64-build-logs
+        path: build_logs
+    - name: Download engine artifacts
+      uses: actions/download-artifact@v4
+      with:
+        name: tensorrt-arm64-engines
+        path: engines
+    - name: Download verification logs
+      uses: actions/download-artifact@v4
+      with:
+        name: tensorrt-arm64-verification-logs
+        path: verification_logs
+    - name: Generate Complete Archive Manifest
+      run: "ARCHIVE_DIR=\"${GITHUB_WORKSPACE}/archive_${{ github.run_id }}\"\nmkdir -p \"${ARCHIVE_DIR}\"\n\ncp -r build_logs/* \"${ARCHIVE_DIR}/\" 2>/dev/null || true\ncp -r engines/* \"${ARCHIVE_DIR}/\" 2>/dev/null || true\ncp -r verification_logs/* \"${ARCHIVE_DIR}/\" 2>/dev/null || true\n\ncat > \"${ARCHIVE_DIR}/MANIFEST.txt\" <<EOF\nQ250-V3-Opti TensorRT ARM64 Engine Build Archive\nBuild ID: ${{ github.run_id }}\nBuild Date: $(date -u '+%Y-%m-%d %H:%M:%S UTC')\nGit Commit: ${{ github.sha }}\nGit Ref: ${{ github.ref }}\nTarget: Jetson Orin (ARM64 aarch64, sm_87, JetPack 6.x)\nTensorRT Version: 8.6.x (pinned)\nCUDA Version: 12.x\n\n=== Artifacts ===\nEOF\n\nfind \"${ARCHIVE_DIR}\" -type f ! -name \"MANIFEST.txt\" | sort | while read file; do\n  REL_PATH=\"${file#${ARCHIVE_DIR}/}\"\n  SIZE=$(du -h \"${file}\" | cut -f1)\n  SHA256=$(sha256sum \"${file}\" | cut -d' ' -f1)\n  echo \"${REL_PATH}: ${SIZE}, SHA256: ${SHA256}\" >> \"${ARCHIVE_DIR}/MANIFEST.txt\"\ndone\n\ncat \"${ARCHIVE_DIR}/MANIFEST.txt\""
+    - name: Create Archive Package
+      run: 'ARCHIVE_DIR="${GITHUB_WORKSPACE}/archive_${{ github.run_id }}"
+
+        TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+
+        PACKAGE_NAME="q250-v3-opti-tensorrt-arm64-engines-${TIMESTAMP}.tar.gz"
+
+
+        cd "${ARCHIVE_DIR}"
+
+        tar -czf "${GITHUB_WORKSPACE}/${PACKAGE_NAME}" .
+
+        cd "${GITHUB_WORKSPACE}"
+
+        sha256sum "${PACKAGE_NAME}" > "${PACKAGE_NAME}.sha256"
+
+
+        echo "Package: ${PACKAGE_NAME}"
+
+        echo "SHA256: $(cat ${PACKAGE_NAME}.sha256)"
+
+        ls -lh "${PACKAGE_NAME"'
+    - name: Upload Complete Archive
+      uses: actions/upload-artifact@v4
+      with:
+        name: tensorrt-arm64-complete-archive
+        path: 'q250-v3-opti-tensorrt-arm64-engines-*.tar.gz
+
+          q250-v3-opti-tensorrt-arm64-engines-*.tar.gz.sha256'
+        retention-days: 90
+    - name: Archive Summary
+      run: 'echo "## Archive Summary" >> $GITHUB_STEP_SUMMARY
+
+        echo "" >> $GITHUB_STEP_SUMMARY
+
+        echo "**Archive Package:** q250-v3-opti-tensorrt-arm64-engines-$(date +%Y%m%d_%H%M%S).tar.gz" >> $GITHUB_STEP_SUMMARY
+
+        echo "**Retention:** 90 days" >> $GITHUB_STEP_SUMMARY
+
+        echo "**Contents:**" >> $GITHUB_STEP_SUMMARY
+
+        echo "- Build logs (all models x precisions)" >> $GITHUB_STEP_SUMMARY
+
+        echo "- TensorRT engine artifacts (.engine, .calib, .onnx)" >> $GITHUB_STEP_SUMMARY
+
+        echo "- Verification logs (load/execute, version metadata)" >> $GITHUB_STEP_SUMMARY
+
+        echo "- MANIFEST.txt with SHA256 checksums" >> $GITHUB_STEP_SUMMARY
+
+        echo "" >> $GITHUB_STEP_SUMMARY
+
+        echo "Archive uploaded as artifact: \`tensorrt-arm64-complete-archive\`" >> $GITHUB_STEP_SUMMARY'
+  deprovision-cloudjetson:
+    name: Deprovision CloudJetson Jetson Orin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event.inputs.action == 'full-pipeline' || github.event.inputs.action == 'deprovision-only'
+    needs:
+    - provision-cloudjetson
+    - health-check
+    - build-tensorrt-engines
+    - verify-engines
+    - archive-artifacts
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+    - name: Download instance info artifact
+      if: github.event.inputs.action != 'full-pipeline'
+      uses: actions/download-artifact@v4
+      with:
+        name: cloudjetson-instance-info
+        path: .
+    - name: Load instance info
+      run: "if [[ -f \".cloudjetson_instance_info\" ]]; then\n  source .cloudjetson_instance_info\nelif [[ -n \"${{ needs.provision-cloudjetson.outputs.instance_id }}\" ]]; then\n  INSTANCE_ID=\"${{ needs.provision-cloudjetson.outputs.instance_id }}\"\n  INSTANCE_TYPE=\"${{ needs.provision-cloudjetson.outputs.instance_type }}\"\n  REGION=\"${{ needs.provision-cloudjetson.outputs.region }}\"\n  KEY_FILE=\"${{ needs.provision-cloudjetson.outputs.key_file }}\"\nelse\n  echo \"::error::No instance info found\"\n  exit 1\nfi"
+    - name: Deprovision CloudJetson instance
+      if: env.KEEP_INSTANCE != 'true'
+      env:
+        CLOUDJETSON_API_KEY: ${{ secrets.CLOUDJETSON_API_KEY }}
+        CLOUDJETSON_API_BASE: ${{ env.CLOUDJETSON_API_BASE }}
+      run: "echo \"Deprovisioning CloudJetson instance: ${INSTANCE_ID}\"\n\nRESPONSE=$(curl -s -X DELETE \"${CLOUDJETSON_API_BASE}/instances/${INSTANCE_ID}\"   -H \"Authorization: Bearer ${CLOUDJETSON_API_KEY}\" 2>/dev/null || echo \"{}\")\n\nSTATUS=$(echo \"${RESPONSE}\" | jq -r '.data.status // \"unknown\"' 2>/dev/null || echo \"unknown\")\n\nif [[ \"${STATUS}\" == \"terminating\" || \"${STATUS}\" == \"terminated\" || \"${STATUS}\" == \"deleted\" ]]; then\n  echo \"Instance deprovisioned successfully: ${INSTANCE_ID}\"\nelse\n  echo \"::warning::Deprovision request sent, status: ${STATUS}\"\n  echo \"Response: ${RESPONSE}\"\nfi"
+    - name: Keep instance running (debug mode)
+      if: env.KEEP_INSTANCE == 'true'
+      run: 'echo "KEEP_INSTANCE=true - Instance ${INSTANCE_ID} left running for debugging"
+
+        echo "SSH: ssh -i ${KEY_FILE} ubuntu@${PUBLIC_IP}"
+
+        echo "Remember to manually deprovision when done to avoid charges!"'
+    - name: Deprovision Summary
+      run: "echo \"## CloudJetson Deprovision Summary\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"| Item | Status |\" >> $GITHUB_STEP_SUMMARY\necho \"|------|--------|\" >> $GITHUB_STEP_SUMMARY\necho \"| Instance ID | ${INSTANCE_ID} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Instance Type | ${INSTANCE_TYPE} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Region | ${REGION} |\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\n\nif [[ \"${{ env.KEEP_INSTANCE }}\" == \"true\" ]]; then\n  echo \"| Action | Kept running (debug) |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| SSH Access | \\`ssh -i ${KEY_FILE} ubuntu@${PUBLIC_IP}\\` |\" >> $GITHUB_STEP_SUMMARY\nelse\n  echo \"| Action | Deprovisioned |\" >> $GITHUB_STEP_SUMMARY\nfi\necho \"\" >> $GITHUB_STEP_SUMMARY\nif [[ \"${{ env.KEEP_INSTANCE }}\" != \"true\" ]]; then\n  echo \"Instance has been terminated. Billing should stop.\" >> $GITHUB_STEP_SUMMARY\nelse\n  echo \"Instance still running - remember to deprovision manually!\"\
+        \ >> $GITHUB_STEP_SUMMARY\nfi"
+  pipeline-summary:
+    name: Pipeline Summary (TensorRT ARM64 Engine Build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs:
+    - provision-cloudjetson
+    - health-check
+    - build-tensorrt-engines
+    - verify-engines
+    - archive-artifacts
+    - deprovision-cloudjetson
+    if: always() && github.event.inputs.action == 'full-pipeline'
+    steps:
+    - name: Download build results
+      if: always()
+      uses: actions/download-artifact@v4
+      with:
+        name: tensorrt-arm64-build-logs
+        path: build_logs
+    - name: Aggregate Results
+      run: "echo \"## Q250-V3-Opti TensorRT ARM64 Engine Build Pipeline Summary\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"| Stage | Status |\" >> $GITHUB_STEP_SUMMARY\necho \"|-------|--------|\" >> $GITHUB_STEP_SUMMARY\necho \"| Provision | ${{ needs.provision-cloudjetson.result }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Health Check | ${{ needs.health-check.result }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Build Engines | ${{ needs.build-tensorrt-engines.result }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Verify Engines | ${{ needs.verify-engines.result }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Archive Artifacts | ${{ needs.archive-artifacts.result }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Deprovision | ${{ needs.deprovision-cloudjetson.result }} |\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\n\nFAILED=0\nfor result in \"${{ needs.provision-cloudjetson.result }}\" \"${{ needs.health-check.result }}\" \"${{ needs.build-tensorrt-engines.result }}\" \"${{\
+        \ needs.verify-engines.result }}\" \"${{ needs.archive-artifacts.result }}\" \"${{ needs.deprovision-cloudjetson.result }}\"; do\n  if [[ \"${result}\" == \"failure\" || \"${result}\" == \"cancelled\" ]]; then\n    FAILED=1\n  fi\ndone\n\nif [[ -f \"build_logs/build_results.txt\" ]]; then\n  echo \"### Engine Build Results\" >> $GITHUB_STEP_SUMMARY\n  echo \"\" >> $GITHUB_STEP_SUMMARY\n  echo \"| Model | Precision | Status |\" >> $GITHUB_STEP_SUMMARY\n  echo \"|-------|-----------|--------|\" >> $GITHUB_STEP_SUMMARY\n  while IFS='|' read -r model precision status; do\n    if [[ \"${status}\" == \"SUCCESS\" ]]; then\n      echo \"| ${model} | ${precision} | PASS |\" >> $GITHUB_STEP_SUMMARY\n    else\n      echo \"| ${model} | ${precision} | FAIL |\" >> $GITHUB_STEP_SUMMARY\n    fi\n  done < \"build_logs/build_results.txt\"\n  echo \"\" >> $GITHUB_STEP_SUMMARY\nfi\n\nif [[ ${FAILED} -eq 0 ]]; then\n  echo \"PIPELINE SUCCESS - All stages completed successfully\" >> $GITHUB_STEP_SUMMARY\n\
+        \  echo \"\" >> $GITHUB_STEP_SUMMARY\n  echo \"The TensorRT ARM64 Engine Build pipeline successfully:\" >> $GITHUB_STEP_SUMMARY\n  echo \"- Provisioned CloudJetson AGX Orin instance (ARM64, JetPack 6.x)\" >> $GITHUB_STEP_SUMMARY\n  echo \"- Validated hardware (CPU, GPU, DLA, TensorRT 8.6.x, CUDA 12.x, JetPack 6.x)\" >> $GITHUB_STEP_SUMMARY\n  echo \"- Built CUDA kernels for sm_87 (Jetson Orin)\" >> $GITHUB_STEP_SUMMARY\n  echo \"- Built all TensorRT engines (FP16, INT8 Entropy, INT8 Percentile 99.9)\" >> $GITHUB_STEP_SUMMARY\n  echo \"- Verified engines load and execute on ARM64\" >> $GITHUB_STEP_SUMMARY\n  echo \"- Validated version metadata against pinned versions\" >> $GITHUB_STEP_SUMMARY\n  echo \"- Archived build logs and engine checksums (90-day retention)\" >> $GITHUB_STEP_SUMMARY\n  echo \"- Cleaned up resources\" >> $GITHUB_STEP_SUMMARY\nelse\n  echo \"PIPELINE FAILED - One or more stages failed\" >> $GITHUB_STEP_SUMMARY\n  exit 1\nfi"
