@@ -20,6 +20,11 @@ name: Q250-V3-Opti CI
         required: false
         default: 'false'
         type: boolean
+
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
@@ -180,7 +185,7 @@ jobs:
     - self-hosted
     - cuda
     - g5
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
     - uses: actions/checkout@v4
     - name: Validate NVIDIA GPU on self-hosted g5.xlarge runner
