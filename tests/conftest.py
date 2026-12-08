@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 from unittest.mock import MagicMock, patch
 
@@ -321,6 +322,14 @@ def pytest_configure(config):
         "markers",
         "requires_aws_g5: skip if not running on AWS g5.xlarge (A10G, sm_86)",
     )
+    config.addinivalue_line(
+        "markers",
+        "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    )
+    config.addinivalue_line(
+        "markers",
+        "requires_valgrind: skip if valgrind not available (Linux only)",
+    )
 
 
 def pytest_collection_modifyitems(config, items):
@@ -328,6 +337,7 @@ def pytest_collection_modifyitems(config, items):
     requires_cuda = pytest.mark.skip(reason="CUDA/TensorRT not available on this host")
     requires_jetson = pytest.mark.skip(reason="Not running on Jetson Orin target")
     requires_aws = pytest.mark.skip(reason="Not running on AWS g5.xlarge (A10G, sm_86)")
+    requires_valgrind = pytest.mark.skip(reason="Valgrind not available (Linux only)")
 
     for item in items:
         if item.get_closest_marker("requires_cuda") and not _is_cuda_available():
@@ -336,6 +346,17 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(requires_jetson)
         if item.get_closest_marker("requires_aws_g5") and not _is_aws_g5():
             item.add_marker(requires_aws)
+        if item.get_closest_marker("requires_valgrind") and not _is_valgrind_available():
+            item.add_marker(requires_valgrind)
+
+
+def _is_valgrind_available() -> bool:
+    """Check if valgrind is available on this host."""
+    try:
+        result = subprocess.run(["valgrind", "--version"], capture_output=True, timeout=5)
+        return result.returncode == 0
+    except Exception:
+        return False
 
 
 def _is_jetson_orin() -> bool:

@@ -1,0 +1,6 @@
+# Q250-V3-Opti Power/Thermal Profiling Dependencies
+# Install on Jetson Orin with: pip3 install -r requirements_profiling.txt
+
+pandas>=2.0.0
+matplotlib>=3.7.0
+numpy>=1.24.0

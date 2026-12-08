@@ -27,7 +27,7 @@ lightning>=2.1.0
 # Export
 onnx>=1.14.0
 onnxmltools>=1.14.0
-# tensorrt>=8.6  # Jetson에서만 설치
+# tensorrt==8.6.*  # Jetson에서만 설치 (Track B: version pin for sm_87 compatibility)
 
 # Config & Utils
 pyyaml>=6.0

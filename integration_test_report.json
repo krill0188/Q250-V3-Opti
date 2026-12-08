@@ -1,0 +1,122 @@
+{
+  "summary": {
+    "overall_pass": true,
+    "duration_sec": 20.720346212387085,
+    "total_samples": 273,
+    "total_data_loss": 0,
+    "p50_latency_ms": 8.34683794528246,
+    "p95_latency_ms": 14.814561000093818,
+    "p99_latency_ms": 23.993320064619184,
+    "max_latency_ms": 29.181989026255906,
+    "throughput_fps": 12.1,
+    "latency_budget_ms": 100.0,
+    "budget_met": true
+  },
+  "test_matrix": [
+    {
+      "test_name": "nominal_pipeline",
+      "passed": true,
+      "latency_stats": {
+        "count": 24,
+        "mean_ms": 9.870992784271948,
+        "std_ms": 2.2838395145143555,
+        "min_ms": 7.676598965190351,
+        "max_ms": 15.816695056855679,
+        "p50_ms": 9.199221967719495,
+        "p95_ms": 14.907607925124466,
+        "p99_ms": 15.816695056855679,
+        "p99_9_ms": 15.816695056855679
+      },
+      "data_loss": 0,
+      "error": null,
+      "details": {}
+    },
+    {
+      "test_name": "fast_pipeline_dla",
+      "passed": true,
+      "latency_stats": {
+        "count": 38,
+        "mean_ms": 5.763794555892481,
+        "std_ms": 1.9981463266797594,
+        "min_ms": 3.8227559998631477,
+        "max_ms": 12.428365997038782,
+        "p50_ms": 5.021851975470781,
+        "p95_ms": 10.30839211307466,
+        "p99_ms": 12.428365997038782,
+        "p99_9_ms": 12.428365997038782
+      },
+      "data_loss": 0,
+      "error": null,
+      "details": {}
+    },
+    {
+      "test_name": "camera_disconnect",
+      "passed": true,
+      "latency_stats": null,
+      "data_loss": 0,
+      "error": null,
+      "details": {
+        "frames_before_disconnect": 10
+      }
+    },
+    {
+      "test_name": "model_reload",
+      "passed": true,
+      "latency_stats": {
+        "count": 19,
+        "mean_ms": 13.143194747451497,
+        "std_ms": 6.04431458238275,
+        "min_ms": 8.015720988623798,
+        "max_ms": 30.652223038487136,
+        "p50_ms": 11.602303013205528,
+        "p95_ms": 30.652223038487136,
+        "p99_ms": 30.652223038487136,
+        "p99_9_ms": 30.652223038487136
+      },
+      "data_loss": 0,
+      "error": null,
+      "details": {
+        "reload_completed": true
+      }
+    },
+    {
+      "test_name": "backpressure",
+      "passed": true,
+      "latency_stats": {
+        "count": 71,
+        "mean_ms": 18.254764783064978,
+        "std_ms": 3.363418209010752,
+        "min_ms": 13.767378986813128,
+        "max_ms": 34.747071913443506,
+        "p50_ms": 17.464199103415012,
+        "p95_ms": 24.060816038399935,
+        "p99_ms": 34.747071913443506,
+        "p99_9_ms": 34.747071913443506
+      },
+      "data_loss": 0,
+      "error": null,
+      "details": {
+        "drop_rate": 0.0,
+        "queue_depth": 0
+      }
+    },
+    {
+      "test_name": "extended_run",
+      "passed": true,
+      "latency_stats": {
+        "count": 121,
+        "mean_ms": 9.42362546978503,
+        "std_ms": 3.5518955632090883,
+        "min_ms": 5.639832932502031,
+        "max_ms": 29.181989026255906,
+        "p50_ms": 8.34683794528246,
+        "p95_ms": 14.814561000093818,
+        "p99_ms": 23.993320064619184,
+        "p99_9_ms": 29.181989026255906
+      },
+      "data_loss": 0,
+      "error": null,
+      "details": {}
+    }
+  ]
+}

@@ -389,8 +389,8 @@ jobs:
     - name: Skip INT8 calibration (no TensorRT on cloud runner)
       if: steps.trt_check.outputs.TENSORRT_AVAILABLE == 'false'
       run: echo "TensorRT not available on cloud runner - INT8 calibration skipped (gate completes, TensorRT steps skipped)"
-    - name: Generate gate_results.json artifact
-      run: 'python3 scripts/generate_gate_results.py
+    - name: Generate gate_results.json artifact (functional mode on g5 runner)
+      run: 'python3 scripts/generate_gate_results.py --validation-mode functional
 
         '
     - name: Upload gate_results.json

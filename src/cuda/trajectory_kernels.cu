@@ -328,7 +328,7 @@ inline int div_up(int a, int b) {
 }
 
 // 기하학적 다이브 궤적 실행
-cudaError_t launch_geometric_dive_trajectory(
+extern "C" cudaError_t launch_geometric_dive_trajectory(
     const DiveTrajectoryParams& h_params,
     TrajectoryPoint* d_output,
     int num_points
@@ -348,7 +348,7 @@ cudaError_t launch_geometric_dive_trajectory(
 }
 
 // 나선형 다이브 실행
-cudaError_t launch_spiral_dive_trajectory(
+extern "C" cudaError_t launch_spiral_dive_trajectory(
     const SpiralDiveParams& h_params,
     TrajectoryPoint* d_output,
     int num_points
@@ -368,7 +368,7 @@ cudaError_t launch_spiral_dive_trajectory(
 }
 
 // 사인파 다이브 실행
-cudaError_t launch_sine_dive_trajectory(
+extern "C" cudaError_t launch_sine_dive_trajectory(
     const SineDiveParams& h_params,
     TrajectoryPoint* d_output,
     int num_points
@@ -388,7 +388,7 @@ cudaError_t launch_sine_dive_trajectory(
 }
 
 // 진크 궤적 실행 (씨드 상태 관리)
-cudaError_t launch_jink_trajectory(
+extern "C" cudaError_t launch_jink_trajectory(
     const JinkParams& h_params,
     TrajectoryPoint* d_output,
     int num_segments,
@@ -409,7 +409,7 @@ cudaError_t launch_jink_trajectory(
 }
 
 // LUT 보간 실행
-cudaError_t launch_lut_interpolate(
+extern "C" cudaError_t launch_lut_interpolate(
     const CachedTrajectory& d_cache,
     float scale_factor,
     float altitude_scale,

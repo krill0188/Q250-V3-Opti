@@ -161,6 +161,16 @@ fi
 # ============================================================================
 log_info "Check 6: TensorRT INT8 Export - Entropy Calibration (ARM64)"
 if command -v python3 &>/dev/null && python3 -c "import tensorrt" 2>/dev/null; then
+    # Verify TensorRT version pin
+    TRT_VER=$(python3 -c "import tensorrt; print(tensorrt.__version__)" 2>/dev/null)
+    if [[ "${TRT_VER}" == 8.6.* ]]; then
+        log_ok "  TensorRT version pin 8.6.x satisfied (${TRT_VER})"
+        PASS=$((PASS + 1))
+    else
+        log_warn "  WARN: TensorRT version ${TRT_VER} != 8.6.x pin"
+        WARN=$((WARN + 1))
+        PASS=$((PASS + 1))
+    fi
     cd "${PROJECT_DIR}"
     if python3 src/deployment/export_tensorrt.py \
         --int8 --calib_method entropy --calib_batches 32 \

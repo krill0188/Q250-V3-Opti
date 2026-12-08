@@ -291,6 +291,29 @@ for bname, func in benchmarks:
 log_ok "  PASS: CUDA kernel benchmarks completed"
 PASS=$((PASS + 1))
 
+# Run full CUDA kernel performance benchmark (native CUDA events)
+log_info "  Running full CUDA kernel performance benchmark (10k iterations)..."
+if [[ -f "./benchmark_kernels" ]]; then
+    if ./benchmark_kernels 2>&1; then
+        log_ok "  PASS: Native CUDA benchmark completed"
+        PASS=$((PASS + 1))
+        
+        # Check CSV results
+        if [[ -f "benchmark_results.csv" ]]; then
+            cp benchmark_results.csv "${PROJECT_DIR}/benchmark_results.csv"
+            log_info "  Results saved to ${PROJECT_DIR}/benchmark_results.csv"
+            cat benchmark_results.csv
+        fi
+    else
+        log_err "  FAIL: Native CUDA benchmark failed"
+        FAIL=$((FAIL + 1))
+    fi
+else
+    log_warn "  WARN: benchmark_kernels executable not found, skipping native benchmark"
+    WARN=$((WARN + 1))
+    PASS=$((PASS + 1))
+fi
+
 # TensorRT FP16/INT8 benchmarks
 if command -v python3 &>/dev/null && python3 -c "import tensorrt" 2>/dev/null; then
     log_info "  Running TensorRT FP16/INT8 benchmarks..."

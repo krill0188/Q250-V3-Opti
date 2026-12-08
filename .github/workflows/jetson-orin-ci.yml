@@ -1,0 +1,279 @@
+name: Q250-V3-Opti Jetson Orin CI/CD Pipeline (Track B)
+'on':
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Action to perform
+        required: true
+        default: full-pipeline
+        type: choice
+        options:
+        - full-pipeline
+        - provision-only
+        - health-check-only
+        - dla-hello-world
+        - deprovision-only
+      instance_type:
+        description: CloudJetson instance type
+        required: false
+        default: jetson-agx-orin-64gb
+        type: choice
+        options:
+        - jetson-agx-orin-64gb
+        - jetson-orin-nx-16gb
+        - jetson-orin-nx-8gb
+      region:
+        description: CloudJetson region
+        required: false
+        default: us-west-2
+        type: string
+      instance_name:
+        description: Instance name tag
+        required: false
+        default: q250-jetson-orin-ci
+        type: string
+      disk_size_gb:
+        description: Disk size in GB
+        required: false
+        default: '100'
+        type: string
+      dla_core:
+        description: DLA core to target (0 or 1)
+        required: false
+        default: '0'
+        type: string
+      precision:
+        description: Precision for DLA hello world
+        required: false
+        default: fp16
+        type: choice
+        options:
+        - fp16
+        - int8
+        - fp32
+      no_fallback:
+        description: Disable GPU fallback (fail if DLA not available)
+        required: false
+        default: false
+        type: boolean
+      keep_instance:
+        description: Keep instance running after pipeline (for debugging)
+        required: false
+        default: false
+        type: boolean
+      dry_run:
+        description: Dry run (validate config only)
+        required: false
+        default: false
+        type: boolean
+env:
+  CLOUDJETSON_API_BASE: https://api.cloudjetson.com/v1
+  INSTANCE_TYPE: ${{ github.event.inputs.instance_type }}
+  REGION: ${{ github.event.inputs.region }}
+  INSTANCE_NAME: ${{ github.event.inputs.instance_name }}
+  DISK_SIZE_GB: ${{ github.event.inputs.disk_size_gb }}
+  DLA_CORE: ${{ github.event.inputs.dla_core }}
+  PRECISION: ${{ github.event.inputs.precision }}
+  NO_FALLBACK: ${{ github.event.inputs.no_fallback }}
+  KEEP_INSTANCE: ${{ github.event.inputs.keep_instance }}
+  DRY_RUN: ${{ github.event.inputs.dry_run }}
+jobs:
+  provision-cloudjetson:
+    name: Provision CloudJetson Jetson Orin
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event.inputs.action == 'full-pipeline' || github.event.inputs.action == 'provision-only'
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      instance_id: ${{ steps.provision.outputs.instance_id }}
+      public_ip: ${{ steps.provision.outputs.public_ip }}
+      key_file: ${{ steps.provision.outputs.key_file }}
+      instance_type: ${{ steps.provision.outputs.instance_type }}
+      region: ${{ steps.provision.outputs.region }}
+      arm64_confirmed: ${{ steps.provision.outputs.arm64_confirmed }}
+      sm87_confirmed: ${{ steps.provision.outputs.sm87_confirmed }}
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Verify CloudJetson API key
+      if: env.CLOUDJETSON_API_KEY == ''
+      run: 'echo "::error::CLOUDJETSON_API_KEY secret not configured in GitHub repository settings"
+
+        echo "Get your API key from: https://cloudjetson.com/settings/api-keys"
+
+        exit 1'
+    - name: Setup SSH key for CloudJetson
+      id: ssh_key
+      run: "KEY_FILE=\"${HOME}/.ssh/q250_jetson_orin_cloudjetson_key\"\nKEY_NAME=\"q250-jetson-orin-cj-key-${GITHUB_RUN_ID}\"\n\nif [[ ! -f \"${KEY_FILE}\" ]]; then\n  mkdir -p \"$(dirname \"${KEY_FILE}\")\"\n  ssh-keygen -t ed25519 -f \"${KEY_FILE}\" -N \"\" -C \"q250-jetson-orin-cloudjetson-${GITHUB_RUN_ID}\"\n  chmod 600 \"${KEY_FILE}\"\n  echo \"Created new SSH key: ${KEY_FILE}\"\nelse\n  echo \"Using existing SSH key: ${KEY_FILE}\"\nfi\n\nSSH_PUBLIC_KEY=$(cat \"${KEY_FILE}.pub\")\necho \"SSH_PUBLIC_KEY<<EOF\" >> $GITHUB_OUTPUT\necho \"${SSH_PUBLIC_KEY}\" >> $GITHUB_OUTPUT\necho \"EOF\" >> $GITHUB_OUTPUT\necho \"KEY_FILE=${KEY_FILE}\" >> $GITHUB_OUTPUT\necho \"KEY_NAME=${KEY_NAME}\" >> $GITHUB_OUTPUT"
+    - name: Upload SSH public key to CloudJetson
+      id: upload_key
+      env:
+        CLOUDJETSON_API_KEY: ${{ secrets.CLOUDJETSON_API_KEY }}
+        CLOUDJETSON_API_BASE: ${{ env.CLOUDJETSON_API_BASE }}
+      run: "KEY_NAME=\"${{ steps.ssh_key.outputs.KEY_NAME }}\"\nSSH_PUBLIC_KEY=\"${{ steps.ssh_key.outputs.SSH_PUBLIC_KEY }}\"\n\nRESPONSE=$(curl -s -X POST \"${CLOUDJETSON_API_BASE}/ssh-keys\" \\\n  -H \"Authorization: Bearer ${CLOUDJETSON_API_KEY}\" \\\n  -H \"Content-Type: application/json\" \\\n  -d \"{\\\"name\\\": \\\"${KEY_NAME}\\\", \\\"public_key\\\": \\\"${SSH_PUBLIC_KEY}\\\"}\" 2>/dev/null || echo \"{}\")\n\nKEY_ID=$(echo \"${RESPONSE}\" | jq -r '.data.id // empty' 2>/dev/null || echo \"\")\n\nif [[ -z \"${KEY_ID}\" ]]; then\n  KEY_LIST=$(curl -s -H \"Authorization: Bearer ${CLOUDJETSON_API_KEY}\" \\\n    \"${CLOUDJETSON_API_BASE}/ssh-keys\" 2>/dev/null || echo \"{}\")\n  KEY_ID=$(echo \"${KEY_LIST}\" | jq -r --arg n \"${KEY_NAME}\" '.data[] | select(.name == $n) | .id' 2>/dev/null || echo \"\")\n  \n  if [[ -z \"${KEY_ID}\" ]]; then\n    echo \"::warning::Could not upload or find SSH key, continuing anyway...\"\n  else\n    echo \"Using existing SSH key: ${KEY_ID}\"\n  fi\nelse\n\
+        \  echo \"SSH key uploaded: ${KEY_ID}\"\nfi\n\necho \"KEY_ID=${KEY_ID}\" >> $GITHUB_OUTPUT"
+    - name: Read user data script
+      id: user_data
+      run: "USER_DATA_FILE=\"scripts/cloud/jetson-orin/user_data_jetson_orin.sh\"\nif [[ ! -f \"${USER_DATA_FILE}\" ]]; then\n  echo \"::error::User data script not found: ${USER_DATA_FILE}\"\n  exit 1\nfi\nUSER_DATA_B64=$(base64 -w0 < \"${USER_DATA_FILE}\")\necho \"USER_DATA_B64<<EOF\" >> $GITHUB_OUTPUT\necho \"${USER_DATA_B64}\" >> $GITHUB_OUTPUT\necho \"EOF\" >> $GITHUB_OUTPUT"
+    - name: Dry run validation
+      if: github.event.inputs.dry_run == 'true'
+      run: 'echo "=== DRY RUN - Configuration validated ==="
+
+        echo "Instance name: ${INSTANCE_NAME}"
+
+        echo "Instance type: ${INSTANCE_TYPE}"
+
+        echo "Region: ${REGION}"
+
+        echo "Disk size: ${DISK_SIZE_GB} GB"
+
+        echo "SSH key: ${{ steps.ssh_key.outputs.KEY_FILE }}"
+
+        echo "User data: scripts/cloud/jetson-orin/user_data_jetson_orin.sh"
+
+        echo "Would provision CloudJetson Jetson Orin instance now."
+
+        exit 0'
+    - name: Provision CloudJetson instance
+      id: provision
+      if: github.event.inputs.dry_run != 'true'
+      env:
+        CLOUDJETSON_API_KEY: ${{ secrets.CLOUDJETSON_API_KEY }}
+        CLOUDJETSON_API_BASE: ${{ env.CLOUDJETSON_API_BASE }}
+      run: "KEY_ID=\"${{ steps.upload_key.outputs.KEY_ID }}\"\nUSER_DATA_B64=\"${{ steps.user_data.outputs.USER_DATA_B64 }}\"\n\necho \"Provisioning CloudJetson Jetson Orin instance...\"\n\nRESPONSE_JSON=$(curl -s -X POST \"${CLOUDJETSON_API_BASE}/instances\" \\\n  -H \"Authorization: Bearer ${CLOUDJETSON_API_KEY}\" \\\n  -H \"Content-Type: application/json\" \\\n  -d \"{\\\"name\\\": \\\"${INSTANCE_NAME}\\\", \\\"instance_type\\\": \\\"${INSTANCE_TYPE}\\\", \\\"region\\\": \\\"${REGION}\\\", \\\"ssh_key_id\\\": \\\"${KEY_ID}\\\", \\\"disk_size_gb\\\": ${DISK_SIZE_GB}, \\\"user_data\\\": \\\"${USER_DATA_B64}\\\", \\\"quantity\\\": 1}\" 2>/dev/null || echo \"{}\")\n\nINSTANCE_ID=$(echo \"${RESPONSE_JSON}\" | jq -r '.data.id // empty' 2>/dev/null || echo \"\")\n\nif [[ -z \"${INSTANCE_ID}\" ]]; then\n  echo \"::error::Failed to provision CloudJetson instance\"\n  echo \"API response: ${RESPONSE_JSON}\"\n  exit 1\nfi\n\necho \"Instance requested: ${INSTANCE_ID}\"\n\necho \"Waiting for instance\
+        \ to be active (may take 3-5 minutes)...\"\nINSTANCE_IP=\"\"\nfor i in $(seq 1 30); do\n  INSTANCE_JSON=$(curl -s -H \"Authorization: Bearer ${CLOUDJETSON_API_KEY}\" \\\n    \"${CLOUDJETSON_API_BASE}/instances/${INSTANCE_ID}\" 2>/dev/null || echo \"{}\")\n  STATUS=$(echo \"${INSTANCE_JSON}\" | jq -r '.data.status // \"unknown\"' 2>/dev/null || echo \"unknown\")\n  INSTANCE_IP=$(echo \"${INSTANCE_JSON}\" | jq -r '.data.public_ip // empty' 2>/dev/null || echo \"\")\n\n  if [[ \"${STATUS}\" == \"active\" || \"${STATUS}\" == \"running\" ]]; then\n    echo \"Instance is active: ${INSTANCE_ID}\"\n    break\n  fi\n\n  if [[ $i -eq 30 ]]; then\n    echo \"::error::Instance not active after 30 attempts (status: ${STATUS})\"\n    exit 1\n  fi\n  sleep 10\ndone\n\necho \"Instance IP: ${INSTANCE_IP}\"\n\necho \"Waiting for SSH to be ready (cloud-init may take 3-5 minutes)...\"\nKEY_FILE=\"${{ steps.ssh_key.outputs.KEY_FILE }}\"\nfor i in $(seq 1 30); do\n  if ssh -o StrictHostKeyChecking=no\
+        \ -o ConnectTimeout=5 \\\n    -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \"echo 'SSH ready'\" &>/dev/null; then\n    echo \"SSH is ready on ${INSTANCE_IP}\"\n    break\n  fi\n  if [[ $i -eq 30 ]]; then\n    echo \"::error::SSH not ready after 30 attempts\"\n    exit 1\n  fi\n  sleep 10\ndone\n\necho \"Verifying Jetson Orin hardware on provisioned instance...\"\nVERIFICATION=$(ssh -o StrictHostKeyChecking=no -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \"\n  echo 'Architecture:' \\$(uname -m)\n  echo 'Jetson Model:' \\$(cat /proc/device-tree/model 2>/dev/null | tr -d '\\\\0' || echo 'Unknown')\n  echo 'GPU:' \\$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || echo 'N/A')\n  echo 'Compute Capability:' \\$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null || echo 'N/A')\n  echo 'JetPack:' \\$(dpkg -l | grep nvidia-jetpack | awk '{print \\$3}' | head -1 || echo 'Unknown')\n  echo 'CUDA:' \\$(nvcc --version 2>/dev/null | grep release | awk '{print\
+        \ \\$5}' | head -1 || echo 'N/A')\n  echo 'DLA Cores:' \\$(python3 -c \\\"import tensorrt as trt; l=trt.Logger(trt.Logger.WARNING); b=trt.Builder(l); print(b.num_DLA_cores)\\\" 2>/dev/null || echo 'TensorRT not available')\n\" 2>&1 || echo \"Verification failed\")\n\necho \"${VERIFICATION}\"\n\nARM64_CONFIRMED=false\nSM87_CONFIRMED=false\nif echo \"${VERIFICATION}\" | grep -q \"aarch64\"; then\n  ARM64_CONFIRMED=true\n  echo \"ARM64 architecture confirmed\"\nelse\n  echo \"::warning::ARM64 not confirmed - check instance type\"\nfi\n\nif echo \"${VERIFICATION}\" | grep -q \"8.7\"; then\n  SM87_CONFIRMED=true\n  echo \"sm_87 compute capability confirmed\"\nelse\n  echo \"::warning::sm_87 not confirmed - check GPU\"\nfi\n\necho \"INSTANCE_ID=${INSTANCE_ID}\" >> $GITHUB_OUTPUT\necho \"PUBLIC_IP=${INSTANCE_IP}\" >> $GITHUB_OUTPUT\necho \"KEY_FILE=${KEY_FILE}\" >> $GITHUB_OUTPUT\necho \"INSTANCE_TYPE=${INSTANCE_TYPE}\" >> $GITHUB_OUTPUT\necho \"REGION=${REGION}\" >> $GITHUB_OUTPUT\necho\
+        \ \"ARM64_CONFIRMED=${ARM64_CONFIRMED}\" >> $GITHUB_OUTPUT\necho \"SM87_CONFIRMED=${SM87_CONFIRMED}\" >> $GITHUB_OUTPUT\n\ncat > \"${GITHUB_WORKSPACE}/.cloudjetson_instance_info\" <<'EOF'\nINSTANCE_ID=\"${INSTANCE_ID}\"\nPUBLIC_IP=\"${INSTANCE_IP}\"\nKEY_FILE=\"${KEY_FILE}\"\nREGION=\"${REGION}\"\nINSTANCE_TYPE=\"${INSTANCE_TYPE}\"\nPROVISIONED_AT=\"$(date -u '+%Y-%m-%d %H:%M:%S UTC')\"\nARM64_CONFIRMED=\"${ARM64_CONFIRMED}\"\nSM87_CONFIRMED=\"${SM87_CONFIRMED}\"\nEOF\n\necho \"Instance info saved to workspace\""
+    - name: Provisioning Summary
+      if: always() && github.event.inputs.dry_run != 'true'
+      run: "echo \"## CloudJetson Jetson Orin Provisioning Summary\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"| Item | Status |\" >> $GITHUB_STEP_SUMMARY\necho \"|------|--------|\" >> $GITHUB_STEP_SUMMARY\necho \"| Action | ${{ github.event.inputs.action }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Instance Type | ${{ env.INSTANCE_TYPE }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Region | ${{ env.REGION }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Disk Size | ${{ env.DISK_SIZE_GB }} GB |\" >> $GITHUB_STEP_SUMMARY\n\nif [[ -n \"${{ steps.provision.outputs.INSTANCE_ID }}\" ]]; then\n  echo \"| Instance ID | ${{ steps.provision.outputs.INSTANCE_ID }} |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| Public IP | ${{ steps.provision.outputs.PUBLIC_IP }} |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| ARM64 Confirmed | ${{ steps.provision.outputs.ARM64_CONFIRMED }} |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| sm_87 Confirmed | ${{ steps.provision.outputs.SM87_CONFIRMED }} |\" >> $GITHUB_STEP_SUMMARY\n\
+        \  echo \"| SSH Command | \\`ssh -i ${{ steps.provision.outputs.KEY_FILE }} ubuntu@${{ steps.provision.outputs.PUBLIC_IP }}\\` |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| Est. Cost | ~$1.70/hour (AGX Orin 64GB) |\" >> $GITHUB_STEP_SUMMARY\nelse\n  echo \"| Status | ${{ job.status }} |\" >> $GITHUB_STEP_SUMMARY\nfi\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"Instance info saved to workspace for downstream jobs.\" >> $GITHUB_STEP_SUMMARY"
+    - name: Upload instance info artifact
+      if: always() && github.event.inputs.dry_run != 'true' && github.event.inputs.action != 'deprovision-only'
+      uses: actions/upload-artifact@v4
+      with:
+        name: cloudjetson-instance-info
+        path: .cloudjetson_instance_info
+        retention-days: 7
+  health-check:
+    name: Jetson Orin Health Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.event.inputs.action == 'full-pipeline' || github.event.inputs.action == 'health-check-only'
+    needs:
+    - provision-cloudjetson
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Download instance info artifact
+      if: github.event.inputs.action == 'health-check-only'
+      uses: actions/download-artifact@v4
+      with:
+        name: cloudjetson-instance-info
+        path: .
+    - name: Load instance info
+      run: "if [[ -f \".cloudjetson_instance_info\" ]]; then\n  source .cloudjetson_instance_info\n  echo \"Loaded instance info from artifact\"\nelif [[ -n \"${{ needs.provision-cloudjetson.outputs.instance_id }}\" ]]; then\n  echo \"Using instance info from provision job outputs\"\n  INSTANCE_ID=\"${{ needs.provision-cloudjetson.outputs.instance_id }}\"\n  PUBLIC_IP=\"${{ needs.provision-cloudjetson.outputs.public_ip }}\"\n  KEY_FILE=\"${{ needs.provision-cloudjetson.outputs.key_file }}\"\n  INSTANCE_TYPE=\"${{ needs.provision-cloudjetson.outputs.instance_type }}\"\n  REGION=\"${{ needs.provision-cloudjetson.outputs.region }}\"\n  echo \"INSTANCE_ID=${INSTANCE_ID}\"\n  echo \"PUBLIC_IP=${PUBLIC_IP}\"\n  echo \"KEY_FILE=${KEY_FILE}\"\n  echo \"INSTANCE_TYPE=${INSTANCE_TYPE}\"\n  echo \"REGION=${REGION}\"\nelse\n  echo \"::error::No instance info found. Run provision first or provide artifact.\"\n  exit 1\nfi"
+    - name: Setup SSH key
+      run: "KEY_FILE=\"${KEY_FILE:-${HOME}/.ssh/q250_jetson_orin_cloudjetson_key}\"\nif [[ ! -f \"${KEY_FILE}\" ]]; then\n  echo \"::error::SSH key not found: ${KEY_FILE}\"\n  exit 1\nfi\nchmod 600 \"${KEY_FILE}\"\necho \"KEY_FILE=${KEY_FILE}\" >> $GITHUB_ENV\necho \"INSTANCE_IP=${PUBLIC_IP}\" >> $GITHUB_ENV\necho \"INSTANCE_ID=${INSTANCE_ID}\" >> $GITHUB_ENV"
+    - name: Run Jetson Health Check
+      run: "chmod +x scripts/jetson_health_check.sh\n\necho \"Running health check on Jetson Orin at ${INSTANCE_IP}...\"\n\nssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 \\\n  -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \\\n  \"bash -s\" < scripts/jetson_health_check.sh\n\nHEALTH_EXIT=$?\necho \"HEALTH_EXIT=${HEALTH_EXIT}\" >> $GITHUB_ENV\n\nif [[ ${HEALTH_EXIT} -eq 0 ]]; then\n  echo \"Health check: ALL CHECKS PASSED\"\nelif [[ ${HEALTH_EXIT} -eq 2 ]]; then\n  echo \"Health check: PASSED WITH WARNINGS\"\nelse\n  echo \"Health check: CRITICAL FAILURES\"\nfi"
+    - name: Health Check Summary
+      if: always()
+      run: "echo \"## Jetson Orin Health Check Summary\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"| Item | Status |\" >> $GITHUB_STEP_SUMMARY\necho \"|------|--------|\" >> $GITHUB_STEP_SUMMARY\necho \"| Instance ID | ${INSTANCE_ID} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Public IP | ${INSTANCE_IP} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Exit Code | ${HEALTH_EXIT:-unknown} |\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\n\nif [[ ${HEALTH_EXIT:-1} -eq 0 ]]; then\n  echo \"Result: ALL CHECKS PASSED - Jetson Orin ready for DLA workloads\" >> $GITHUB_STEP_SUMMARY\nelif [[ ${HEALTH_EXIT:-1} -eq 2 ]]; then\n  echo \"Result: PASSED WITH WARNINGS - Functional but review warnings\" >> $GITHUB_STEP_SUMMARY\nelse\n  echo \"Result: CRITICAL FAILURES - Not ready for DLA workloads\" >> $GITHUB_STEP_SUMMARY\nfi"
+  dla-hello-world:
+    name: DLA Hello World TensorRT Sample
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event.inputs.action == 'full-pipeline' || github.event.inputs.action == 'dla-hello-world'
+    needs:
+    - provision-cloudjetson
+    - health-check
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - name: Download instance info artifact
+      if: github.event.inputs.action == 'dla-hello-world'
+      uses: actions/download-artifact@v4
+      with:
+        name: cloudjetson-instance-info
+        path: .
+    - name: Load instance info
+      run: "if [[ -f \".cloudjetson_instance_info\" ]]; then\n  source .cloudjetson_instance_info\n  echo \"Loaded instance info from artifact\"\nelif [[ -n \"${{ needs.provision-cloudjetson.outputs.instance_id }}\" ]]; then\n  echo \"Using instance info from provision job outputs\"\n  INSTANCE_ID=\"${{ needs.provision-cloudjetson.outputs.instance_id }}\"\n  PUBLIC_IP=\"${{ needs.provision-cloudjetson.outputs.public_ip }}\"\n  KEY_FILE=\"${{ needs.provision-cloudjetson.outputs.key_file }}\"\n  INSTANCE_TYPE=\"${{ needs.provision-cloudjetson.outputs.instance_type }}\"\n  REGION=\"${{ needs.provision-cloudjetson.outputs.region }}\"\n  echo \"INSTANCE_ID=${INSTANCE_ID}\"\n  echo \"PUBLIC_IP=${PUBLIC_IP}\"\n  echo \"KEY_FILE=${KEY_FILE}\"\n  echo \"INSTANCE_TYPE=${INSTANCE_TYPE}\"\n  echo \"REGION=${REGION}\"\nelse\n  echo \"::error::No instance info found. Run provision first or provide artifact.\"\n  exit 1\nfi"
+    - name: Setup SSH key
+      run: "KEY_FILE=\"${KEY_FILE:-${HOME}/.ssh/q250_jetson_orin_cloudjetson_key}\"\nif [[ ! -f \"${KEY_FILE}\" ]]; then\n  echo \"::error::SSH key not found: ${KEY_FILE}\"\n  exit 1\nfi\nchmod 600 \"${KEY_FILE}\"\necho \"KEY_FILE=${KEY_FILE}\" >> $GITHUB_ENV\necho \"INSTANCE_IP=${PUBLIC_IP}\" >> $GITHUB_ENV\necho \"INSTANCE_ID=${INSTANCE_ID}\" >> $GITHUB_ENV"
+    - name: Copy DLA Hello World script to Jetson
+      run: "scp -o StrictHostKeyChecking=no -o ConnectTimeout=10 \\\n  -i \"${KEY_FILE}\" -P 22 \\\n  scripts/dla_hello_world.py ubuntu@\"${INSTANCE_IP}\":~/dla_hello_world.py"
+    - name: Run DLA Hello World on Jetson
+      id: dla_test
+      run: "echo \"Running DLA Hello World on Jetson Orin at ${INSTANCE_IP}...\"\n\nFALLBACK_FLAG=\"\"\nif [[ \"${{ env.NO_FALLBACK }}\" == \"true\" ]]; then\n  FALLBACK_FLAG=\"--no-fallback\"\nfi\n\nssh -o StrictHostKeyChecking=no -o ConnectTimeout=30 \\\n  -i \"${KEY_FILE}\" ubuntu@\"${INSTANCE_IP}\" \\\n  \"python3 ~/dla_hello_world.py --device ${{ env.DLA_CORE }} --precision ${{ env.PRECISION }} ${FALLBACK_FLAG}\"\n\nDLA_EXIT=$?\necho \"DLA_EXIT=${DLA_EXIT}\" >> $GITHUB_ENV\n\nif [[ ${DLA_EXIT} -eq 0 ]]; then\n  echo \"DLA Hello World: SUCCESS\"\nelif [[ ${DLA_EXIT} -eq 2 ]]; then\n  echo \"DLA Hello World: DLA NOT AVAILABLE (ran on GPU fallback)\"\nelse\n  echo \"DLA Hello World: FAILED\"\nfi"
+    - name: DLA Hello World Summary
+      if: always()
+      run: "echo \"## DLA Hello World TensorRT Sample Summary\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"| Item | Status |\" >> $GITHUB_STEP_SUMMARY\necho \"|------|--------|\" >> $GITHUB_STEP_SUMMARY\necho \"| Instance ID | ${INSTANCE_ID} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Public IP | ${INSTANCE_IP} |\" >> $GITHUB_STEP_SUMMARY\necho \"| DLA Core | ${{ env.DLA_CORE }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Precision | ${{ env.PRECISION }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| GPU Fallback | ${{ env.NO_FALLBACK == 'true' && 'Disabled' || 'Enabled' }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Exit Code | ${DLA_EXIT:-unknown} |\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\n\nif [[ ${DLA_EXIT:-1} -eq 0 ]]; then\n  echo \"Result: DLA HELLO WORLD SUCCESS - TensorRT engine ran on DLA\" >> $GITHUB_STEP_SUMMARY\nelif [[ ${DLA_EXIT:-1} -eq 2 ]]; then\n  echo \"Result: DLA NOT AVAILABLE - Ran on GPU fallback (Orin NX 8GB has 0 DLA cores)\" >> $GITHUB_STEP_SUMMARY\n\
+        else\n  echo \"Result: DLA HELLO WORLD FAILED\" >> $GITHUB_STEP_SUMMARY\nfi"
+  deprovision-cloudjetson:
+    name: Deprovision CloudJetson Jetson Orin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event.inputs.action == 'full-pipeline' || github.event.inputs.action == 'deprovision-only'
+    needs:
+    - provision-cloudjetson
+    - health-check
+    - dla-hello-world
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+    - name: Download instance info artifact
+      if: github.event.inputs.action != 'full-pipeline'
+      uses: actions/download-artifact@v4
+      with:
+        name: cloudjetson-instance-info
+        path: .
+    - name: Load instance info
+      run: "if [[ -f \".cloudjetson_instance_info\" ]]; then\n  source .cloudjetson_instance_info\nelif [[ -n \"${{ needs.provision-cloudjetson.outputs.instance_id }}\" ]]; then\n  INSTANCE_ID=\"${{ needs.provision-cloudjetson.outputs.instance_id }}\"\n  INSTANCE_TYPE=\"${{ needs.provision-cloudjetson.outputs.instance_type }}\"\n  REGION=\"${{ needs.provision-cloudjetson.outputs.region }}\"\n  KEY_FILE=\"${{ needs.provision-cloudjetson.outputs.key_file }}\"\nelse\n  echo \"::error::No instance info found\"\n  exit 1\nfi"
+    - name: Deprovision CloudJetson instance
+      if: env.KEEP_INSTANCE != 'true'
+      env:
+        CLOUDJETSON_API_KEY: ${{ secrets.CLOUDJETSON_API_KEY }}
+        CLOUDJETSON_API_BASE: ${{ env.CLOUDJETSON_API_BASE }}
+      run: "echo \"Deprovisioning CloudJetson instance: ${INSTANCE_ID}\"\n\nRESPONSE=$(curl -s -X DELETE \"${CLOUDJETSON_API_BASE}/instances/${INSTANCE_ID}\" \\\n  -H \"Authorization: Bearer ${CLOUDJETSON_API_KEY}\" 2>/dev/null || echo \"{}\")\n\nSTATUS=$(echo \"${RESPONSE}\" | jq -r '.data.status // \"unknown\"' 2>/dev/null || echo \"unknown\")\n\nif [[ \"${STATUS}\" == \"terminating\" || \"${STATUS}\" == \"terminated\" || \"${STATUS}\" == \"deleted\" ]]; then\n  echo \"Instance deprovisioned successfully: ${INSTANCE_ID}\"\nelse\n  echo \"::warning::Deprovision request sent, status: ${STATUS}\"\n  echo \"Response: ${RESPONSE}\"\nfi"
+    - name: Keep instance running (debug mode)
+      if: env.KEEP_INSTANCE == 'true'
+      run: 'echo "KEEP_INSTANCE=true - Instance ${INSTANCE_ID} left running for debugging"
+
+        echo "SSH: ssh -i ${KEY_FILE} ubuntu@${PUBLIC_IP}"
+
+        echo "Remember to manually deprovision when done to avoid charges!"'
+    - name: Deprovision Summary
+      run: "echo \"## CloudJetson Deprovision Summary\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"| Item | Status |\" >> $GITHUB_STEP_SUMMARY\necho \"|------|--------|\" >> $GITHUB_STEP_SUMMARY\necho \"| Instance ID | ${INSTANCE_ID} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Instance Type | ${INSTANCE_TYPE} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Region | ${REGION} |\" >> $GITHUB_STEP_SUMMARY\n\nif [[ \"${{ env.KEEP_INSTANCE }}\" == \"true\" ]]; then\n  echo \"| Action | Kept running (debug) |\" >> $GITHUB_STEP_SUMMARY\n  echo \"| SSH Access | \\`ssh -i ${KEY_FILE} ubuntu@${PUBLIC_IP}\\` |\" >> $GITHUB_STEP_SUMMARY\nelse\n  echo \"| Action | Deprovisioned |\" >> $GITHUB_STEP_SUMMARY\nfi\necho \"\" >> $GITHUB_STEP_SUMMARY\nif [[ \"${{ env.KEEP_INSTANCE }}\" != \"true\" ]]; then\n  echo \"Instance has been terminated. Billing should stop.\" >> $GITHUB_STEP_SUMMARY\nelse\n  echo \"Instance still running - remember to deprovision manually!\" >> $GITHUB_STEP_SUMMARY\nfi"
+  pipeline-summary:
+    name: Pipeline Summary
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs:
+    - provision-cloudjetson
+    - health-check
+    - dla-hello-world
+    - deprovision-cloudjetson
+    if: always() && github.event.inputs.action == 'full-pipeline'
+    steps:
+    - name: Aggregate Results
+      run: "echo \"## Q250-V3-Opti Jetson Orin CI/CD Pipeline Summary\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\necho \"| Stage | Status |\" >> $GITHUB_STEP_SUMMARY\necho \"|-------|--------|\" >> $GITHUB_STEP_SUMMARY\necho \"| Provision | ${{ needs.provision-cloudjetson.result }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Health Check | ${{ needs.health-check.result }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| DLA Hello World | ${{ needs.dla-hello-world.result }} |\" >> $GITHUB_STEP_SUMMARY\necho \"| Deprovision | ${{ needs.deprovision-cloudjetson.result }} |\" >> $GITHUB_STEP_SUMMARY\necho \"\" >> $GITHUB_STEP_SUMMARY\n\nFAILED=0\nfor result in \"${{ needs.provision-cloudjetson.result }}\" \"${{ needs.health-check.result }}\" \"${{ needs.dla-hello-world.result }}\" \"${{ needs.deprovision-cloudjetson.result }}\"; do\n  if [[ \"${result}\" == \"failure\" || \"${result}\" == \"cancelled\" ]]; then\n    FAILED=1\n  fi\ndone\n\nif [[ ${FAILED} -eq 0 ]]; then\n  echo \"PIPELINE SUCCESS\
+        \ - All stages completed successfully\" >> $GITHUB_STEP_SUMMARY\n  echo \"\" >> $GITHUB_STEP_SUMMARY\n  echo \"The Jetson Orin CI/CD pipeline successfully:\" >> $GITHUB_STEP_SUMMARY\n  echo \"- Provisioned CloudJetson AGX Orin instance\" >> $GITHUB_STEP_SUMMARY\n  echo \"- Validated hardware (CPU, GPU, DLA, TensorRT, JetPack)\" >> $GITHUB_STEP_SUMMARY\n  echo \"- Ran TensorRT hello-world sample on DLA\" >> $GITHUB_STEP_SUMMARY\n  echo \"- Cleaned up resources\" >> $GITHUB_STEP_SUMMARY\nelse\n  echo \"PIPELINE FAILED - One or more stages failed\" >> $GITHUB_STEP_SUMMARY\n  exit 1\nfi"

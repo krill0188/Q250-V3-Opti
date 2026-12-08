@@ -10,12 +10,55 @@ import hashlib
 import os
 from pathlib import Path
 import sys as _sys
-from typing import List, Optional, Tuple
+from typing import TYPE_CHECKING, List, Optional, Tuple
 
 import numpy as np
-import onnx
-import onnxruntime as ort
-import torch
+
+if TYPE_CHECKING:
+    import torch
+
+# Lazy imports for optional dependencies
+_onnx = None
+_onnxruntime = None
+_onnxsim = None
+_torch = None
+
+
+def _get_onnx():
+    global _onnx
+    if _onnx is None:
+        import onnx as _onnx_module
+
+        _onnx = _onnx_module
+    return _onnx
+
+
+def _get_onnxruntime():
+    global _onnxruntime
+    if _onnxruntime is None:
+        import onnxruntime as _onnxruntime_module
+
+        _onnxruntime = _onnxruntime_module
+    return _onnxruntime
+
+
+def _get_onnxsim():
+    global _onnxsim
+    if _onnxsim is None:
+        import onnxsim as _onnxsim_module
+
+        _onnxsim = _onnxsim_module
+    return _onnxsim
+
+
+def _get_torch():
+    global _torch
+    if _torch is None:
+        import torch as _torch_module
+
+        _torch = _torch_module
+    return _torch
+
 
 # Module-level TensorRT import guard for class definitions
 # Only treat TensorRT as available if it's a real module object,
@@ -64,8 +107,8 @@ def _compute_cache_version(
 
 
 def export_to_onnx(
-    model: torch.nn.Module,
-    dummy_input: torch.Tensor,
+    model: "torch.nn.Module",
+    dummy_input: "torch.Tensor",
     onnx_path: str,
     input_names: list = ["input"],
     output_names: list = ["output"],
@@ -79,7 +122,8 @@ def export_to_onnx(
 
     print(f"Exporting to ONNX: {onnx_path}")
 
-    torch.onnx.export(
+    torch_module = _get_torch()
+    torch_module.onnx.export(
         model,
         dummy_input,
         onnx_path,
@@ -93,8 +137,9 @@ def export_to_onnx(
     )
 
     # Verify ONNX model
-    onnx_model = onnx.load(onnx_path)
-    onnx.checker.check_model(onnx_model)
+    onnx_module = _get_onnx()
+    onnx_model = onnx_module.load(onnx_path)
+    onnx_module.checker.check_model(onnx_model)
     print("ONNX model verified!")
 
     return onnx_path
@@ -103,21 +148,21 @@ def export_to_onnx(
 def simplify_onnx(onnx_path: str, output_path: str = None) -> str:
     """Simplify ONNX model using onnx-simplifier"""
     try:
-        import onnxsim
+        onnxsim_module = _get_onnxsim()
 
         if output_path is None:
             output_path = onnx_path.replace(".onnx", "_simplified.onnx")
 
         print(f"Simplifying ONNX: {onnx_path} -> {output_path}")
-        model = onnx.load(onnx_path)
-        model_simp, check = onnxsim.simplify(model)
+        model = _get_onnx().load(onnx_path)
+        model_simp, check = onnxsim_module.simplify(model)
 
         if check:
-            onnx.save(model_simp, output_path)
+            _get_onnx().save(model_simp, output_path)
             print("ONNX model simplified successfully!")
         else:
             print("Warning: Simplification check failed, but saving anyway")
-            onnx.save(model_simp, output_path)
+            _get_onnx().save(model_simp, output_path)
 
         return output_path
 
@@ -131,6 +176,7 @@ def build_tensorrt_engine(
     engine_path: str,
     max_batch_size: int = 32,
     fp16_mode: bool = True,
+    tf32_mode: bool = True,
     int8_mode: bool = False,
     calibration_data: np.ndarray = None,
     calibration_cache: str = None,
@@ -140,7 +186,13 @@ def build_tensorrt_engine(
     calib_percentile: float = 99.9,
     workspace_size: int = 1 << 30,  # 1GB
 ) -> bool:
-    """Build TensorRT engine from ONNX with INT8 calibration support"""
+    """Build TensorRT engine from ONNX with INT8 calibration support
+
+    Precision modes:
+    - FP16: Half precision (16-bit float)
+    - TF32: TensorFloat-32 (19-bit, Ampere+ only, faster than FP32)
+    - INT8: 8-bit integer with calibration (entropy or percentile)
+    """
 
     if trt is None:
         print("TensorRT not installed. Install with: pip install tensorrt")
@@ -148,7 +200,7 @@ def build_tensorrt_engine(
         return False
 
     print(f"Building TensorRT engine: {engine_path}")
-    print(f"FP16: {fp16_mode}, INT8: {int8_mode}, calib_method: {calib_method}")
+    print(f"FP16: {fp16_mode}, TF32: {tf32_mode}, INT8: {int8_mode}, calib_method: {calib_method}")
 
     TRT_LOGGER = trt.Logger(trt.Logger.WARNING)
     builder = trt.Builder(TRT_LOGGER)
@@ -166,6 +218,12 @@ def build_tensorrt_engine(
     # Build config
     config = builder.create_builder_config()
     config.max_workspace_size = workspace_size
+
+    # TF32 mode (Ampere sm_80+ only) - enables TensorFloat-32 for FP32 tensors
+    # TF32 is typically enabled by default on Ampere+, but we can explicitly control it
+    if tf32_mode and builder.platform_has_fast_tf32:
+        config.set_flag(trt.BuilderFlag.TF32)
+        print("TF32 mode enabled")
 
     if fp16_mode and builder.platform_has_fast_fp16:
         config.set_flag(trt.BuilderFlag.FP16)
@@ -647,6 +705,15 @@ elif _trt_module is not None:
             self.device_input = None
             self.calibration_cache = None
 
+            # Load calibration cache from file if it exists (matching real calibrator behavior)
+            if os.path.exists(self.cache_file):
+                with open(self.cache_file, "rb") as f:
+                    self.calibration_cache = f.read()
+                print(f"Loaded calibration cache from {self.cache_file}")
+
+            # Allocate GPU memory for calibration (matching real calibrator behavior)
+            self._allocate_device_memory()
+
         def _allocate_device_memory(self):
             import pycuda.driver as cuda
 
@@ -689,6 +756,7 @@ elif _trt_module is not None:
             return self.calibration_cache
 
         def write_calibration_cache(self, cache: bytes):
+            self.calibration_cache = cache
             with open(self.cache_file, "wb") as f:
                 f.write(cache)
             print(f"Calibration cache saved to {self.cache_file}")
@@ -914,6 +982,8 @@ def verify_tensorrt_engine(
         import pycuda.driver as cuda
         import tensorrt as trt
 
+        ort = _get_onnxruntime()
+
         print(f"Verifying TensorRT engine: {engine_path}")
 
         # Load engine
@@ -978,14 +1048,15 @@ def verify_tensorrt_engine(
 
 
 def export_pytorch_to_tensorrt(
-    model: torch.nn.Module,
-    dummy_input: torch.Tensor,
+    model: "torch.nn.Module",
+    dummy_input: "torch.Tensor",
     output_dir: str,
     model_name: str = "model",
     fp16: bool = True,
+    tf32: bool = True,
     int8: bool = False,
     simplify: bool = True,
-    calibration_dataset: Optional[torch.utils.data.DataLoader] = None,
+    calibration_dataset: Optional["torch.utils.data.DataLoader"] = None,
     calib_method: str = "entropy",
     calib_batches: int = 32,
     calib_batch_size: int = 32,
@@ -1023,13 +1094,14 @@ def export_pytorch_to_tensorrt(
     else:
         final_onnx = str(onnx_path)
 
-    # 3. Prepare calibration data for INT8
+    # Prepare calibration data for INT8
     calibration_data = None
     if int8:
         print("Preparing INT8 calibration data...")
         calibration_data = []
         model.eval()
-        with torch.no_grad():
+        torch_module = _get_torch()
+        with torch_module.no_grad():
             for batch_idx, (inputs, _) in enumerate(calibration_dataset):
                 if batch_idx >= calib_batches:
                     break
@@ -1044,6 +1116,7 @@ def export_pytorch_to_tensorrt(
         final_onnx,
         str(engine_path),
         fp16_mode=fp16,
+        tf32_mode=tf32,
         int8_mode=int8,
         calibration_data=calibration_data,
         calibration_cache=str(calibration_cache),
@@ -1143,6 +1216,12 @@ if __name__ == "__main__":
     parser.add_argument("--task", type=str, choices=["binary", "multiclass"], default="multiclass")
     parser.add_argument("--fp16", action="store_true", default=True, help="Enable FP16")
     parser.add_argument(
+        "--tf32",
+        action="store_true",
+        default=True,
+        help="Enable TF32 (TensorFloat-32, Ampere sm_80+ only)",
+    )
+    parser.add_argument(
         "--int8",
         action="store_true",
         default=False,
@@ -1162,6 +1241,7 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--calib_batches",
+        "--calib_num_batches",
         type=int,
         default=32,
         help="Maximum number of calibration batches (default: 32)",
@@ -1185,7 +1265,7 @@ if __name__ == "__main__":
 
     # Validate argument combinations
     if args.calib_batches <= 0:
-        parser.error("--calib_batches must be > 0")
+        parser.error("--calib_batches/--calib_num_batches must be > 0")
     if args.calib_batch_size <= 0:
         parser.error("--calib_batch_size must be > 0")
     if not 0.0 < args.calib_percentile <= 100.0:
@@ -1194,16 +1274,17 @@ if __name__ == "__main__":
     # Load model
     from train_audio_classifier import AudioCNNLSTM
 
-    device = torch.device("cpu")
+    torch_module = _get_torch()
+    device = torch_module.device("cpu")
 
     num_classes = 2 if args.task == "binary" else 3
     model = AudioCNNLSTM(num_classes=num_classes).to(device)
-    checkpoint = torch.load(args.model_path, map_location=device)
+    checkpoint = torch_module.load(args.model_path, map_location=device)
     model.load_state_dict(checkpoint["model_state_dict"])
     model.eval()
 
     # Dummy input
-    dummy_input = torch.randn(1, 1, 157, 40).to(device)
+    dummy_input = torch_module.randn(1, 1, 157, 40).to(device)
 
     # Prepare calibration dataset for INT8
     calibration_dataset = None
@@ -1222,7 +1303,7 @@ if __name__ == "__main__":
 
     # Export
     print(
-        f"Exporting {args.model_path} -> TensorRT (FP16={args.fp16}, INT8={args.int8}, calib={args.calib_method})"
+        f"Exporting {args.model_path} -> TensorRT (FP16={args.fp16}, TF32={args.tf32}, INT8={args.int8}, calib={args.calib_method})"
     )
     onnx_path, engine_path = export_pytorch_to_tensorrt(
         model,
@@ -1230,6 +1311,7 @@ if __name__ == "__main__":
         args.output_dir,
         args.model_name,
         fp16=args.fp16,
+        tf32=args.tf32,
         int8=args.int8,
         simplify=not args.no_simplify,
         calibration_dataset=calibration_dataset,
@@ -1246,7 +1328,7 @@ if __name__ == "__main__":
 
 
 # =============================================================================
-# Review Gate Checklist — PercentileCalibrator + CLI args
+# Review Gate Checklist — PercentileCalibrator + CLI args + TF32 Support
 # =============================================================================
 # [x] PercentileCalibrator class implements trt.IInt8MinMaxCalibrator
 # [x] PercentileCalibrator.__init__ accepts (calib_batches, calib_batch_size, percentile)
@@ -1268,5 +1350,9 @@ if __name__ == "__main__":
 # [x] CLI --calib_batch_size accepts positive int (default: 32)
 # [x] Calibration loop uses calib_batches to limit number of batches consumed
 # [x] Cache version differs between "entropy" and "percentile" methods
+# [x] build_tensorrt_engine accepts tf32_mode parameter (default: True)
+# [x] build_tensorrt_engine enables TF32 via trt.BuilderFlag.TF32 when tf32_mode=True and platform_has_fast_tf32
+# [x] export_pytorch_to_tensorrt accepts tf32 parameter (default: True)
+# [x] CLI --tf32 flag accepts boolean (default: True)
 # [ ] All existing tests pass (black, isort, pytest on non-GPU hosts)
 # [ ] Code formatted with black and isort

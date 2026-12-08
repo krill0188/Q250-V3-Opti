@@ -481,17 +481,22 @@ class TrajectoryPythonFallback:
         altitude_scale: float,
         output_points: int,
     ) -> List[Tuple[float, float, float]]:
-        """Pure Python LUT 보간 (CUDA 미사용 시 폴백)"""
+        """Pure Python LUT interpolation (fallback when CUDA unavailable)"""
         num_cache = len(cache_points)
         results = []
         for idx in range(output_points):
             src_idx = min(int(idx * num_cache / output_points), num_cache - 1)
             src = cache_points[src_idx]
+            # Handle both TrajectoryPoint objects and plain tuples
+            if hasattr(src, 'x'):
+                x, y, z = src.x, src.y, src.z
+            else:
+                x, y, z = src[0], src[1], src[2]
             results.append(
                 (
-                    src[0] * scale_factor,
-                    src[1] * scale_factor,
-                    src[2] * altitude_scale,
+                    x * scale_factor,
+                    y * scale_factor,
+                    z * altitude_scale,
                 )
             )
         return results

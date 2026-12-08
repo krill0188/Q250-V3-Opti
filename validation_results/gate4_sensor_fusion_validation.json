@@ -1,0 +1,136 @@
+{
+  "gate": 4,
+  "name": "Multi-Sensor Fusion Validation",
+  "timestamp": "2026-12-08T04:27:30.648338Z",
+  "overall_pass": false,
+  "total_tests": 19,
+  "passed": 13,
+  "failed": 6,
+  "test_results": [
+    {
+      "test_class": "TestGate4MultiSensorSync",
+      "test_method": "test_basic_synchronization",
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "test_class": "TestGate4MultiSensorSync",
+      "test_method": "test_common_time_range_validation",
+      "status": "FAIL",
+      "error": ""
+    },
+    {
+      "test_class": "TestGate4MultiSensorSync",
+      "test_method": "test_different_frequencies_handling",
+      "status": "FAIL",
+      "error": ""
+    },
+    {
+      "test_class": "TestGate4MultiSensorSync",
+      "test_method": "test_four_sensor_fusion_quality",
+      "status": "FAIL",
+      "error": "Offset std 0.004714 > 0.002"
+    },
+    {
+      "test_class": "TestGate4MultiSensorSync",
+      "test_method": "test_multicamera_synchronization",
+      "status": "FAIL",
+      "error": "cam_1 frame alignment 0.405 < 0.9"
+    },
+    {
+      "test_class": "TestGate4MultiSensorSync",
+      "test_method": "test_resampling_consistency",
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "test_class": "TestGate4MultiSensorSync",
+      "test_method": "test_sync_result_provenance",
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "test_class": "TestGate4MultiSensorSync",
+      "test_method": "test_synchronization_accuracy_with_known_offsets",
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "test_class": "TestGate4TimestampAlignment",
+      "test_method": "test_alignment_drift_bounded",
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "test_class": "TestGate4TimestampAlignment",
+      "test_method": "test_alignment_with_gps_reference",
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "test_class": "TestGate4TimestampAlignment",
+      "test_method": "test_cross_correlation_offset_estimation",
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "test_class": "TestGate4TimestampAlignment",
+      "test_method": "test_interpolation_sync_method",
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "test_class": "TestGate4FusionQualityMetrics",
+      "test_method": "test_fusion_quality_aggregation",
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "test_class": "TestGate4FusionQualityMetrics",
+      "test_method": "test_quality_score_range_and_meaning",
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "test_class": "TestGate4FusionQualityMetrics",
+      "test_method": "test_sync_robustness_to_outliers",
+      "status": "FAIL",
+      "error": ""
+    },
+    {
+      "test_class": "TestGate4EdgeCases",
+      "test_method": "test_config_validation",
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "test_class": "TestGate4EdgeCases",
+      "test_method": "test_empty_sensor_data",
+      "status": "FAIL",
+      "error": "index 0 is out of bounds for axis 0 with size 0"
+    },
+    {
+      "test_class": "TestGate4EdgeCases",
+      "test_method": "test_no_common_time_range",
+      "status": "PASS",
+      "error": null
+    },
+    {
+      "test_class": "TestGate4EdgeCases",
+      "test_method": "test_single_sensor",
+      "status": "PASS",
+      "error": null
+    }
+  ],
+  "thresholds": {
+    "min_sync_quality": 0.7,
+    "max_time_offset_error": 0.01,
+    "max_resampling_error": 0.001,
+    "max_alignment_drift": 0.005,
+    "min_common_range_ratio": 0.8,
+    "min_fusion_quality": 0.75,
+    "max_offset_std": 0.002,
+    "max_camera_sync_jitter": 0.003,
+    "min_camera_frame_alignment": 0.9
+  }
+}

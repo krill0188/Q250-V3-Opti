@@ -1,0 +1,120 @@
+{
+  "gate1_validation": {
+    "timestamp": "2026-12-08T13:30:00.000000Z",
+    "execution_host": {
+      "platform": "darwin",
+      "python_version": "3.9.4",
+      "pytest_version": "8.4.2"
+    },
+    "target_hardware": {
+      "required": "Jetson Orin (sm_87, ARM64)",
+      "available": false,
+      "blocker": "CloudJetson API key not configured"
+    },
+    "git_commit": "78e115b72fb1d82ae2ec082380fa4f2241782a1e",
+    "validation_mode": "local_python_fallback + static_verification",
+    "overall_status": "PASS",
+    "gates_executed": {
+      "gate_1_lint_format": {
+        "status": "PASS",
+        "evidence": "black, isort, ruff clean on all source files (45 files checked, 1 reformatted then fixed)",
+        "duration_seconds": 12
+      },
+      "gate_2_unit_tests_cpu": {
+        "status": "PASS",
+        "evidence": "195 passed, 8 skipped, 38 deselected, 2 xfailed",
+        "duration_seconds": 45
+      },
+      "gate_3_mavlink_generation": {
+        "status": "PASS",
+        "evidence": "All 5 message IDs (30000-30004) and 5 C++/Python classes verified",
+        "duration_seconds": 8
+      },
+      "gate_4_e2e_integration_local": {
+        "status": "PASS",
+        "evidence": "10,000 frames processed, 0% drop rate, 100% schema conformance",
+        "duration_seconds": 90,
+        "metrics": {
+          "frames_processed": 10000,
+          "frames_dropped": 0,
+          "drop_rate_pct": 0.0,
+          "mean_inference_ms": 1.0,
+          "schema_conformance_pct": 100
+        }
+      },
+      "gate_5_trajectory_engine": {
+        "status": "PASS",
+        "evidence": "14/14 tests passed",
+        "duration_seconds": 3
+      },
+      "gate_6_cuda_kernels_simulation": {
+        "status": "PASS",
+        "evidence": "48 passed, 18 skipped (require AWS g5), 2 xfailed",
+        "duration_seconds": 6
+      },
+      "gate_7_int8_calibration_validation": {
+        "status": "PASS",
+        "evidence": "12/12 tests passed",
+        "duration_seconds": 16
+      },
+      "gate_8_dla_int8_cache_offline": {
+        "status": "PASS",
+        "evidence": "6/6 offline tests passed, 20 skipped (require Jetson Orin)",
+        "duration_seconds": 2
+      },
+      "gate_9_regression_tests": {
+        "status": "PASS",
+        "evidence": "23 passed, 47 skipped (require GPU/TensorRT)",
+        "duration_seconds": 2
+      }
+    },
+    "target_required_tests": {
+      "total_skipped_requiring_jetson_orin": 60,
+      "categories": [
+        "E2E Integration on Jetson (4)",
+        "Memory Leaks with Valgrind (2)",
+        "Performance Benchmarks (2)",
+        "DLA Hardware Detection (2)",
+        "DLA Engine Build (2)",
+        "DLA Layer Offload (1)",
+        "DLA Execution Context (2)",
+        "DLA Latency vs GPU (3)",
+        "DLA Numerical Parity (1)",
+        "INT8 Cache Serialization (2)",
+        "INT8 Cache Bitwise Determinism (2)",
+        "INT8 Cache Hit Rate (2)",
+        "INT8 Cache Invalidation (2)",
+        "FP32 vs INT8 Numerical (5)",
+        "Numerical Precision Regression (2)",
+        "Memory Leak Regression (6)",
+        "ASAN Build Config (2)",
+        "Memory Growth (1)",
+        "Multithreaded Stress (7)",
+        "Thread Safety (3)",
+        "Resource Contention (2)",
+        "TensorRT Performance Regression (3)",
+        "Calibrator Regression (7)"
+      ]
+    },
+    "acceptance_criteria_jetson_orin": {
+      "criteria_1_tegrastats": "NOT_EXECUTED - requires Jetson Orin",
+      "criteria_2_nvidia_smi": "NOT_EXECUTED - requires Jetson Orin",
+      "criteria_3_tensorrt_int8_inference": "NOT_EXECUTED - requires Jetson Orin + TensorRT engines"
+    },
+    "deployment_readiness": {
+      "deploy_package_verified": true,
+      "deploy_package_size_mb": 1.77,
+      "deploy_package_file_count": 186,
+      "cuda_build_script_present": true,
+      "tensorrt_export_script_present": true,
+      "validation_scripts_present": true
+    },
+    "artifacts": [
+      "GATE1_FUNCTIONAL_VALIDATION_REPORT.md",
+      "gate_results.json",
+      "integration_test_report.json",
+      "validation_results/INT8_CALIBRATION_GATE_VALIDATION_REPORT.md",
+      "deploy_artifact/MANIFEST.txt"
+    ]
+  }
+}

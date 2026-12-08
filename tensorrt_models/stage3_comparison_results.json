@@ -1,0 +1,143 @@
+{
+  "calibration_data": {
+    "shape": [
+      1024,
+      1,
+      157,
+      40
+    ],
+    "dtype": "float32",
+    "range": [
+      -0.9950547814369202,
+      0.9950547814369202
+    ],
+    "metadata": {
+      "generation_seed": 42,
+      "falcon_num_features": 76,
+      "fanghets_num_features": 7,
+      "num_samples": 1024,
+      "shape": [
+        1024,
+        1,
+        157,
+        40
+      ],
+      "falcon_source": "/Users/amaster/data/additional_datasets/FALCON/falcon.csv",
+      "fanghets_source": "/Users/amaster/data/additional_datasets/FAN-GHETS24/finished_dataset",
+      "model_input_shape": [
+        1,
+        157,
+        40
+      ],
+      "data_hash": "d1a6c5b8f7c56e4c"
+    }
+  },
+  "method_comparison": {
+    "entropy": {
+      "thresholds": {
+        "name": "Entropy",
+        "has_thresholds": false
+      },
+      "clipping": {
+        "name": "INT8Calibrator",
+        "clipping_supported": false
+      },
+      "cache_roundtrip": {
+        "success": true,
+        "sha256_written": "b2e1c0510e33f6c5b118f1b7e56564f86b58f3303ad2e9a088739d8afc0465e0",
+        "sha256_read_from_file": "b2e1c0510e33f6c5b118f1b7e56564f86b58f3303ad2e9a088739d8afc0465e0",
+        "sha256_match_file": true,
+        "sha256_read_from_method": null,
+        "sha256_match_method": false,
+        "cache_size_bytes": 274
+      }
+    },
+    "percentile": {
+      "thresholds": {
+        "name": "Percentile",
+        "has_thresholds": true,
+        "threshold_shape": [
+          1
+        ],
+        "threshold_min": 0.9950547814369202,
+        "threshold_max": 0.9950547814369202,
+        "threshold_mean": 0.9950547814369202,
+        "threshold_median": 0.9950547814369202,
+        "num_channels": 1
+      },
+      "clipping": {
+        "name": "PercentileCalibrator",
+        "clipping_supported": true,
+        "original_range": [
+          -0.9950547814369202,
+          0.9950547814369202
+        ],
+        "clipped_range": [
+          -0.9950547814369202,
+          0.9950547814369202
+        ],
+        "values_clipped_pct": 0.0,
+        "data_preserved_pct": 100.0
+      },
+      "cache_roundtrip": {
+        "success": true,
+        "sha256_written": "0450fe534f609125d716b484b67fe63ff718cdeade55778e6fe9ee6165942386",
+        "sha256_read_from_file": "0450fe534f609125d716b484b67fe63ff718cdeade55778e6fe9ee6165942386",
+        "sha256_match_file": true,
+        "sha256_read_from_method": "0450fe534f609125d716b484b67fe63ff718cdeade55778e6fe9ee6165942386",
+        "sha256_match_method": true,
+        "cache_size_bytes": 274
+      }
+    },
+    "comparison": {
+      "methodology": "arXiv:2608.11770 - DLA INT8 calibration comparison",
+      "entropy_calibration": {
+        "type": "KL-divergence minimization (IInt8EntropyCalibrator2)",
+        "mechanism": "Selects threshold T to minimize KL(FP32 || INT8)",
+        "effect": "Tends to choose smaller thresholds, may clip dense activations",
+        "paper_reported_dla_accuracy": {
+          "relu6": "75.0%",
+          "relu": "66.0%"
+        }
+      },
+      "percentile_calibration": {
+        "type": "Percentile-based MinMax (IInt8MinMaxCalibrator)",
+        "mechanism": "Clips at specified percentile (99.9th/99.99th) of |activation|",
+        "effect": "Preserves dense activation range, clips only transient outliers",
+        "paper_reported_dla_accuracy": {
+          "percentile_9999": "95.0%"
+        }
+      },
+      "algorithmic_comparison": {
+        "entropy_clips_dense_range": true,
+        "percentile_preserves_dense_range": true,
+        "percentile_clips_outliers_only": true,
+        "entropy_threshold_selection": "KL-divergence optimization",
+        "percentile_threshold_selection": "Fixed percentile of activation distribution"
+      },
+      "cache_integrity": {
+        "entropy_sha256_match": true,
+        "percentile_sha256_match": true,
+        "both_pass": true
+      },
+      "recommendation": "Percentile calibration (99.99th) recommended for DLA INT8 deployment per arXiv:2608.11770 - achieves 95% vs 66-75% for entropy."
+    }
+  },
+  "engine_selection": {
+    "percentile": {
+      "selected": true,
+      "percentile": 99.9,
+      "calib_batches": 4,
+      "calib_batch_size": 16
+    },
+    "entropy": {
+      "selected": true
+    }
+  },
+  "cache_versioning": {
+    "entropy_version": "trt_calib_v1|entropy|32|1024|a0ee3e34185e6544",
+    "percentile_version": "trt_calib_v1|percentile|32|1024|a0ee3e34185e6544",
+    "versions_differ": true,
+    "format_correct": true
+  }
+}

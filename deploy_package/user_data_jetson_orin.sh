@@ -114,7 +114,7 @@ if python3 -c "import tensorrt" 2>/dev/null; then
     log "TensorRT already installed: $(python3 -c 'import tensorrt; print(tensorrt.__version__)')"
 else
     log "Installing TensorRT via pip..."
-    pip install tensorrt || \
+    pip install tensorrt==8.6.* || \
         log "TensorRT pip install failed - may need NVIDIA repo or manual install"
 fi
 

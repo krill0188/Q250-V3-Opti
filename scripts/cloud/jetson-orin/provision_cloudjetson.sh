@@ -98,7 +98,7 @@ log_ok "Required tools available"
 
 # --- Fetch available instance types ------------------------------------------
 log_info "Fetching available CloudJetson instance types..."
-INSTANCE_TYPES_JSON=$(curl -s -H "Authorization: Bearer ***" \
+INSTANCE_TYPES_JSON=$(curl -s -H "Authorization: Bearer ${CLOUDJETSON_API_KEY}" \
     "${CLOUDJETSON_API_BASE}/instance-types" 2>/dev/null || echo "{}")
 
 if [[ "${INSTANCE_TYPES_JSON}" == "{}" ]]; then
@@ -137,7 +137,7 @@ SSH_PUBLIC_KEY=$(cat "${SSH_KEY_FILE}.pub")
 # --- Upload SSH public key to CloudJetson ------------------------------------
 log_info "Uploading SSH public key to CloudJetson..."
 KEY_RESPONSE=$(curl -s -X POST "${CLOUDJETSON_API_BASE}/ssh-keys" \
-    -H "Authorization: Bearer ***" \
+    -H "Authorization: Bearer ${CLOUDJETSON_API_KEY}" \
     -H "Content-Type: application/json" \
     -d "{
         \"name\": \"${SSH_KEY_NAME}\",
@@ -148,7 +148,7 @@ KEY_ID=$(echo "${KEY_RESPONSE}" | jq -r '.data.id // empty' 2>/dev/null || echo 
 
 if [[ -z "${KEY_ID}" ]]; then
     # Key might already exist, try to list keys
-    KEY_LIST=$(curl -s -H "Authorization: Bearer ***" \
+    KEY_LIST=$(curl -s -H "Authorization: Bearer ${CLOUDJETSON_API_KEY}" \
         "${CLOUDJETSON_API_BASE}/ssh-keys" 2>/dev/null || echo "{}")
     KEY_ID=$(echo "${KEY_LIST}" | jq -r --arg n "${SSH_KEY_NAME}" \
         '.data[] | select(.name == $n) | .id' 2>/dev/null || echo "")
@@ -189,7 +189,7 @@ fi
 log_info "Provisioning CloudJetson Jetson Orin instance..."
 
 RESPONSE_JSON=$(curl -s -X POST "${CLOUDJETSON_API_BASE}/instances" \
-    -H "Authorization: Bearer ***" \
+    -H "Authorization: Bearer ${CLOUDJETSON_API_KEY}" \
     -H "Content-Type: application/json" \
     -d "{
         \"name\": \"${INSTANCE_NAME}\",
@@ -215,7 +215,7 @@ log_info "Instance requested: ${INSTANCE_ID}"
 log_info "Waiting for instance to be active (may take 3-5 minutes)..."
 INSTANCE_IP=""
 for i in $(seq 1 30); do
-    INSTANCE_JSON=$(curl -s -H "Authorization: Bearer ***" \
+    INSTANCE_JSON=$(curl -s -H "Authorization: Bearer ${CLOUDJETSON_API_KEY}" \
         "${CLOUDJETSON_API_BASE}/instances/${INSTANCE_ID}" 2>/dev/null || echo "{}")
     STATUS=$(echo "${INSTANCE_JSON}" | jq -r '.data.status // "unknown"' 2>/dev/null || echo "unknown")
     INSTANCE_IP=$(echo "${INSTANCE_JSON}" | jq -r '.data.public_ip // empty' 2>/dev/null || echo "")

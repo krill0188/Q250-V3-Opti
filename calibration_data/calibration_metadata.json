@@ -1,0 +1,20 @@
+{
+  "generation_seed": 42,
+  "falcon_num_features": 76,
+  "fanghets_num_features": 7,
+  "num_samples": 1024,
+  "shape": [
+    1024,
+    1,
+    157,
+    40
+  ],
+  "falcon_source": "/Users/amaster/data/additional_datasets/FALCON/falcon.csv",
+  "fanghets_source": "/Users/amaster/data/additional_datasets/FAN-GHETS24/finished_dataset",
+  "model_input_shape": [
+    1,
+    157,
+    40
+  ],
+  "data_hash": "d1a6c5b8f7c56e4c"
+}

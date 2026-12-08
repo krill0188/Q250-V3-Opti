@@ -1,0 +1,18 @@
+{
+  "binary_entropy": {
+    "cache_validation": false,
+    "error": "Cache not found"
+  },
+  "binary_percentile": {
+    "cache_validation": false,
+    "error": "Cache not found"
+  },
+  "multiclass_entropy": {
+    "cache_validation": false,
+    "error": "Cache not found"
+  },
+  "multiclass_percentile": {
+    "cache_validation": false,
+    "error": "Cache not found"
+  }
+}

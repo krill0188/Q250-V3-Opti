@@ -118,7 +118,7 @@ log "Installing Python dependencies..."
 python3 -m venv /opt/q250-venv
 source /opt/q250-venv/bin/activate
 pip install --upgrade pip
-pip install numpy torch torchvision onnx onnxruntime pycuda tensorrt || \
+pip install numpy torch torchvision onnx onnxruntime pycuda tensorrt==8.6.* || \
     log "Some Python packages may need manual install (TensorRT requires NVIDIA repo)"
 
 # --- Clone project -----------------------------------------------------------

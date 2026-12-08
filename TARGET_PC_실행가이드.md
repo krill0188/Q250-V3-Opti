@@ -6,6 +6,23 @@
 > **핵심**: 타겟 PC에서 `./build_cuda.sh Release` 한 번 실행 → 즉시 GPU 가속 적용
 
 ---
+⚠️ **중요: Jetson Orin 접근성 상태 (2026-12-07 확정)**
+
+**물리 Jetson Orin (sm_87)은 현재 개발 호스트에서 SSH 접근 불가**합니다. Agora Motion t_31bf312b에서 3인(아키텍트, 개발자, 리뷰어) 전원 합의로 확정되었습니다:
+
+- 모든 SSH 시도 실패: `jetson.local`, `192.168.1.100`, `192.168.10.11`, `10.42.0.1`
+- GitHub Actions Secrets 미설정: `JETSON_HOST`, `JETSON_KEY_BASE64` 등
+- 실제 `jetson.env` 파일 부재: `config/jetson.env.example`만 존재
+- SSH 키 부재: `~/.ssh/id_ed25519_q250` 키 생성 안됨
+
+**이에 따라 Two-Track 검증 전략을 채택**했습니다 (ADR-2026-12-06-001, docs/SM86_vs_SM87_GAP_ANALYSIS_AND_TWO_TRACK_STRATEGY.md):
+
+- **Track A (Functional DoD ~80%)**: AWS g5.xlarge (A10G, sm_86, x86_64) 즉시 실행 가능. 8개 Quality Gates로 CUDA 빌드/테스트, Python 바인딩, TensorRT FP16/INT8 GPU 폴백, INT8 캘리브레이션 알고리즘 비교, CI 품질 게이트 검증. ~28/35 태스크 즉시 언블록.
+- **Track B (Target Characteristic DoD ~20%)**: 물리 Jetson Orin (sm_87, ARM64) 필요. 6개 Critical Gates로 DLA 실행, 네이티브 INT8 .calib 캐시, ARM64 sm_87 엔진, 전력/열 프로파일링(tegrastats MAXN), ARM64 바이너리 배포, E2E 통합 검증. CloudJetson(주), Lambda Labs, RunPod, Seeed Studio 멀티 벤더 전략으로 클라우드 렌탈 조달.
+
+본 가이드는 **Track B 실행 시 물리/클라우드 Jetson Orin에서 수행할 작업**을 기술합니다. Track A(AWS g5.xlarge) 실행은 `scripts/aws/validate_functional_dod.sh` 및 `.github/workflows/aws-quality-gates.yml`을 참고하세요.
+
+---
 
 ## 0. 사전 확인 (타겟 PC에서 실행)
 

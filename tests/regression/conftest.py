@@ -320,3 +320,11 @@ def pytest_sessionfinish(session, exitstatus):
 
     _save_baselines(baselines)
     session.config._regression_baselines_updated = True
+
+
+def pytest_configure(config):
+    """Register custom pytest markers."""
+    config.addinivalue_line(
+        "markers",
+        "requires_asan: skip if not built with AddressSanitizer/LeakSanitizer",
+    )

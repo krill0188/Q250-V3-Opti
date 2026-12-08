@@ -56,6 +56,19 @@ def _skip_if_no_cuda():
         pytest.skip("CUDA/TensorRT not available on this host")
 
 
+def _skip_if_no_tensorrt():
+    """Skip if real TensorRT is not available (not a stub)."""
+    try:
+        import types
+
+        import tensorrt as trt  # noqa: F401
+
+        if not isinstance(trt, types.ModuleType) or not hasattr(trt, "Logger"):
+            pytest.skip("Real TensorRT not available (stub/mock detected)")
+    except ImportError:
+        pytest.skip("TensorRT not installed")
+
+
 def _make_minimal_onnx(tmp_path, num_classes=3):
     """Create a minimal valid ONNX model for TensorRT testing."""
     import onnx
@@ -260,7 +273,7 @@ class TestCalibratorRegression:
 
     def test_percentile_calibrator_instantiation(self):
         """PercentileCalibrator can be instantiated with valid params."""
-        _skip_if_no_export_module()
+        _skip_if_no_tensorrt()
 
         data = np.random.RandomState(42).randn(100, *CALIBRATION_INPUT_SHAPE).astype(np.float32)
         data = np.clip(data, -1.0, 1.0)
@@ -279,7 +292,7 @@ class TestCalibratorRegression:
 
     def test_percentile_clip_bounds_regression(self):
         """Percentile clip must clamp values within +/- threshold."""
-        _skip_if_no_export_module()
+        _skip_if_no_tensorrt()
 
         data = np.random.RandomState(42).randn(100, *CALIBRATION_INPUT_SHAPE).astype(np.float32)
         data = np.clip(data, -1.0, 1.0)
@@ -299,7 +312,7 @@ class TestCalibratorRegression:
 
     def test_percentile_100_equals_max_abs(self):
         """percentile=100 should equal max(|data|) per channel."""
-        _skip_if_no_export_module()
+        _skip_if_no_tensorrt()
 
         data = np.random.RandomState(42).randn(100, *CALIBRATION_INPUT_SHAPE).astype(np.float32)
         abs_max = np.max(np.abs(data), axis=(0, 2, 3))
@@ -308,7 +321,7 @@ class TestCalibratorRegression:
 
     def test_percentile_invalid_values_raise(self):
         """Invalid percentile values raise ValueError."""
-        _skip_if_no_export_module()
+        _skip_if_no_tensorrt()
 
         data = np.random.RandomState(42).randn(100, *CALIBRATION_INPUT_SHAPE).astype(np.float32)
         with pytest.raises(ValueError, match="percentile must be in"):
@@ -318,7 +331,7 @@ class TestCalibratorRegression:
 
     def test_calib_batches_must_be_positive(self):
         """calib_batches must be positive."""
-        _skip_if_no_export_module()
+        _skip_if_no_tensorrt()
 
         data = np.random.RandomState(42).randn(100, *CALIBRATION_INPUT_SHAPE).astype(np.float32)
         with pytest.raises(ValueError, match="calib_batches must be positive"):
@@ -326,7 +339,7 @@ class TestCalibratorRegression:
 
     def test_calib_batch_size_must_be_positive(self):
         """calib_batch_size must be positive."""
-        _skip_if_no_export_module()
+        _skip_if_no_tensorrt()
 
         data = np.random.RandomState(42).randn(100, *CALIBRATION_INPUT_SHAPE).astype(np.float32)
         with pytest.raises(ValueError, match="calib_batch_size must be positive"):
@@ -334,7 +347,7 @@ class TestCalibratorRegression:
 
     def test_get_batch_respects_calib_batches_limit(self):
         """get_batch returns None after calib_batches are exhausted."""
-        _skip_if_no_export_module()
+        _skip_if_no_tensorrt()
 
         data = np.random.RandomState(42).randn(1000, *CALIBRATION_INPUT_SHAPE).astype(np.float32)
         data = np.clip(data, -1.0, 1.0)
@@ -356,7 +369,7 @@ class TestCalibratorRegression:
 
     def test_cache_roundtrip_regression(self, tmp_path):
         """Calibration cache write/read round-trip preserves data."""
-        _skip_if_no_export_module()
+        _skip_if_no_tensorrt()
 
         data = np.random.RandomState(42).randn(100, *CALIBRATION_INPUT_SHAPE).astype(np.float32)
         data = np.clip(data, -1.0, 1.0)

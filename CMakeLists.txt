@@ -97,6 +97,21 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/cuda/test_trajector
     )
 endif()
 
+# 벤치마크 실행 파일
+add_executable(benchmark_kernels
+    src/cuda/benchmark_kernels.cu
+)
+target_link_libraries(benchmark_kernels PRIVATE trajectory_kernels)
+target_compile_options(benchmark_kernels PRIVATE
+    $<$<COMPILE_LANGUAGE:CUDA>:
+        -O3
+        -use_fast_math
+        -Xptxas -O3
+        -maxrregcount=64
+        -lineinfo
+    >
+)
+
 # 패키지 설정
 set(CPACK_PACKAGE_NAME "q250-trajectory-kernels")
 set(CPACK_PACKAGE_VERSION "1.0.0")
