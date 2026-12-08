@@ -246,6 +246,10 @@ tar -xzf q250_datasets_*.tar.gz
 sha256sum -c *.sha256
 ```
 
+### 타겟 PC 셋업 문서 (Windows 11 + WSL2)
+- `mission_check.md` — 단일 점검 문서(판정표·단계별 명령·증거 보존)
+- [`docs/WSL2_주의사항.md`](docs/WSL2_주의사항.md) — 그대로 따라 하면 막히는 함정 모음(경로/Python/PX4 태그 확정, setup 스크립트 버그, FC read-only preflight 실무 주의)
+
 ---
 
 ## 🚀 릴리즈 정보
