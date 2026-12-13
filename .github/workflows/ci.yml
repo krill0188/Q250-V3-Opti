@@ -247,9 +247,9 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: cuda-build-logs
-        path:
-        - build/CMakeFiles/*.log
-        - build/*.log
+        path: |
+          build/CMakeFiles/*.log
+          build/*.log
         retention-days: 7
     outputs:
       result: ${{ job.status }}
@@ -318,9 +318,9 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: tensorrt-fp16-logs
-        path:
-        - tensorrt_models/*.log
-        - '*.log'
+        path: |
+          tensorrt_models/*.log
+          *.log
         retention-days: 7
     outputs:
       result: ${{ job.status }}
@@ -399,9 +399,9 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: tensorrt-int8-logs
-        path:
-        - tensorrt_models/*.log
-        - '*.log'
+        path: |
+          tensorrt_models/*.log
+          *.log
         retention-days: 7
     outputs:
       result: ${{ job.status }}

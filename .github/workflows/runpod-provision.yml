@@ -114,11 +114,15 @@ jobs:
         fetch-depth: 0
 
     - name: Verify RunPod API key
-      if: env.RUNPOD_API_KEY == ''
+      env:
+        RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
       run: |
-        echo "::error::RUNPOD_API_KEY secret not configured in GitHub repository settings"
-        echo "Get your API key from: https://runpod.io/console/user/settings"
-        exit 1
+        if [[ -z "${RUNPOD_API_KEY}" ]]; then
+          echo "::error::RUNPOD_API_KEY secret not configured in GitHub repository settings"
+          echo "Get your API key from: https://runpod.io/console/user/settings"
+          exit 1
+        fi
+        echo "RUNPOD_API_KEY is configured"
 
     - name: Provision RunPod pod
       id: provision
