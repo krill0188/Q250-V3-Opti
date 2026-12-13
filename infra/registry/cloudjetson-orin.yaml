@@ -1,0 +1,77 @@
+# Q250-V3-Opti CloudJetson AGX Orin 64GB Infrastructure Registry Entry
+#
+# This registry tracks the CloudJetson Jetson Orin instance provisioned for Track B validation.
+# When an instance is actively provisioned, this file is updated with live details.
+#
+# Last updated: 2026-12-13 23:15 KST
+# Provisioning workflow: .github/workflows/cloudjetson-provision.yml
+# Related kanban tasks: t_f0740986 (root), t_c9efe251 (SSH deploy), t_19414343 (this registry entry)
+
+instance:
+  # Instance identification - populated after successful provisioning
+  instance_id: "PENDING_PROVISIONING"           # CloudJetson instance ID (e.g., cj-inst-xxxxx)
+  public_ip: "PENDING_PROVISIONING"             # Public IPv4 address for SSH access
+  private_ip: "PENDING_PROVISIONING"            # Private IPv4 address (VPC internal)
+
+  # Instance specification
+  region: "us-west-2"                           # CloudJetson region (default)
+  instance_type: "jetson-agx-orin-64gb"         # Instance type: AGX Orin 64GB (~$1.70/hour)
+  ssh_user: "ubuntu"                            # Default SSH user on CloudJetson Ubuntu images
+
+  # SSH key reference (secrets manager path)
+  # The pipeline SSH key (ed25519) is stored in AWS Secrets Manager
+  ssh_key_ref: "hermes/g5xlarge/ci-pipeline-key"  # Path in AWS Secrets Manager for CI pipeline key
+  # Note: CloudJetson also stores its own SSH key pair at ~/.ssh/q250_jetson_orin_cloudjetson_key
+  # The pipeline key is appended to authorized_keys on the instance via task t_c9efe251
+
+  # Provisioning metadata
+  provisioned_at: "PENDING_PROVISIONING"        # ISO 8601 timestamp when instance reached 'active' state
+  provisioned_by: "PENDING_PIPELINE_RUN_ID"     # GitHub Actions run ID (e.g., 1234567890) from provisioning workflow
+
+  # Verification and status
+  status: "pending_provisioning"                # One of: pending_provisioning, active, deprovisioning, terminated
+  arm64_confirmed: false                        # Set true after SSH verification confirms aarch64
+  sm87_confirmed: false                         # Set true after GPU verification confirms compute capability 8.7
+
+# Verification note linking to CI/CD job
+verification:
+  # The provisioning workflow (cloudjetson-provision.yml) job "provision-cloudjetson"
+  # creates this instance and outputs instance_id, public_ip, key_file, instance_type, region
+  # Instance info is saved to workspace (.cloudjetson_instance_info) and uploaded as artifact
+  # "cloudjetson-instance-info" (retention: 7 days)
+  provisioning_workflow: "Q250-V3-Opti CloudJetson Jetson Orin Provisioning (Track B)"
+  provisioning_job: "provision-cloudjetson"
+  artifact_name: "cloudjetson-instance-info"
+  artifact_retention_days: 7
+  kanban_parent_task: "t_c9efe251"              # Deploy SSH public key and verify pipeline connectivity
+  kanban_root_task: "t_f0740986"                # Provision CloudJetson AGX Orin 64GB instance
+
+  # SSH connectivity verification (task t_c9efe251)
+  ssh_verification:
+    description: "Passwordless SSH from CI/CD pipeline using ci-pipeline-key"
+    test_command: "ssh -o StrictHostKeyChecking=accept-new -i <private_key> ubuntu@<public_ip> 'echo connectivity ok'"
+    max_retries: 3
+    backoff_seconds: 10
+    expected_output: "connectivity ok"
+
+# Prerequisites for provisioning
+prerequisites:
+  - "CLOUDJETSON_API_KEY must be configured in GitHub repository secrets"
+  - "CLOUDJETSON_API_KEY must be set in /Users/amaster/Q250-V3-Opti/.env.cloudjetson for local runs"
+  - "SSH key pair exists at ~/.ssh/q250_jetson_orin_cloudjetson_key (pre-generated)"
+  - "User data script at scripts/cloud/jetson-orin/user_data_jetson_orin.sh"
+
+# Cost estimation
+cost_estimate:
+  hourly_usd: 1.70
+  currency: "USD"
+  instance_type: "jetson-agx-orin-64gb"
+  notes: "Track B validation typically requires 2-4 hours for full pipeline execution"
+
+# Tags for resource management
+tags:
+  project: "Q250-V3-Opti"
+  track: "Track_B"
+  purpose: "Jetson Orin ARM64 sm_87 validation"
+  owner: "devops"
+  environment: "ci-cd"

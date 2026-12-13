@@ -135,11 +135,13 @@ SCHEMA = {
                 "entropy_calibration",
                 "percentile_99_9_calibration",
                 "calibration_cache_roundtrip",
+                "numerical_regression_fp32_vs_int8",
             ],
             "properties": {
                 "entropy_calibration": {"$ref": "#/$defs/enforcement_check"},
                 "percentile_99_9_calibration": {"$ref": "#/$defs/enforcement_check"},
                 "calibration_cache_roundtrip": {"$ref": "#/$defs/enforcement_check"},
+                "numerical_regression_fp32_vs_int8": {"$ref": "#/$defs/enforcement_check"},
             },
         },
         "blocker": {"type": ["string", "null"]},

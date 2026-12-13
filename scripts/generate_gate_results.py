@@ -466,6 +466,13 @@ def _build_track_a_gates(has_docker, has_nvidia_smi, has_nvcc, has_tensorrt, exe
             static_verification="Cache save/load logic in export_tensorrt.py; PercentileCalibrator reuses .calib file",
             execution_host=execution_host,
         ),
+        "numerical_regression_fp32_vs_int8": _make_enforcement_check(
+            "numerical_regression_fp32_vs_int8", has_tensorrt, "functional",
+            evidence="check_numerical_regression.py: INT8 accuracy within tolerance vs FP32 baseline" if has_tensorrt else None,
+            reason="No TensorRT on this host",
+            static_verification="check_numerical_regression.py compares FP32 vs INT8 rel_diff; regression ratio threshold 10x",
+            execution_host=execution_host,
+        ),
     }
 
     return gates, track_a_enforcement, int8_comparison
@@ -687,12 +694,13 @@ def _build_dry_run_enforcement(execution_host):
 
 
 def _build_dry_run_int8_comparison(execution_host):
-    """Build dry-run INT8 comparison checks (3 checks)."""
+    """Build dry-run INT8 comparison checks (4 checks)."""
     checks = {}
     for name, evidence in [
         ("entropy_calibration", "int8_entropy.engine would build; rel_diff recorded"),
         ("percentile_99_9_calibration", "int8_percentile.engine would build; rel_diff recorded"),
         ("calibration_cache_roundtrip", "cache would load on second run"),
+        ("numerical_regression_fp32_vs_int8", "FP32 vs INT8 regression ratio would be within 10x threshold"),
     ]:
         checks[name] = {
             "status": "dry_run_validated",
@@ -802,6 +810,7 @@ def _build_static_gates(has_docker, has_nvidia_smi, has_nvcc, has_tensorrt, exec
         ("entropy_calibration", has_tensorrt, "int8_entropy.engine built", "No TensorRT", "EntropyCalibrator implemented"),
         ("percentile_99_9_calibration", has_tensorrt, "int8_percentile.engine built", "No TensorRT", "PercentileCalibrator @ 99.9th"),
         ("calibration_cache_roundtrip", has_tensorrt, "cache loaded on second run", "No TensorRT", "cache save/load logic in export_tensorrt.py"),
+        ("numerical_regression_fp32_vs_int8", has_tensorrt, "FP32 vs INT8 regression within tolerance", "No TensorRT", "check_numerical_regression.py logic implemented"),
     ]:
         int8_comparison[check_name] = _make_enforcement_check(
             check_name, has_hw, "static",

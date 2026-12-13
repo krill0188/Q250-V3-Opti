@@ -488,7 +488,7 @@ class TrajectoryPythonFallback:
             src_idx = min(int(idx * num_cache / output_points), num_cache - 1)
             src = cache_points[src_idx]
             # Handle both TrajectoryPoint objects and plain tuples
-            if hasattr(src, 'x'):
+            if hasattr(src, "x"):
                 x, y, z = src.x, src.y, src.z
             else:
                 x, y, z = src[0], src[1], src[2]

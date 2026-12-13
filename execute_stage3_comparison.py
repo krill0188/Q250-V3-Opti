@@ -18,16 +18,17 @@ Key findings from paper:
 - Percentile clips at 99.99th percentile, preserving dense activation range
 """
 
-import os
-import sys
 import hashlib
 import json
-import tempfile
+import os
 from pathlib import Path
+import sys
+import tempfile
+from typing import Any, Dict, Optional, Tuple
 from unittest.mock import MagicMock, patch
-from typing import Dict, Any, Tuple, Optional
 
 import numpy as np
+
 
 # Install mocks BEFORE importing export_tensorrt
 def _install_mocks():
@@ -72,13 +73,7 @@ if "src.deployment.export_tensorrt" in sys.modules:
 # Add deployment module to path
 sys.path.insert(
     0,
-    str(
-        Path(__file__).parent
-        / "handoff_package"
-        / "deploy_package"
-        / "src"
-        / "deployment"
-    ),
+    str(Path(__file__).parent / "handoff_package" / "deploy_package" / "src" / "deployment"),
 )
 
 from export_tensorrt import (
@@ -117,7 +112,7 @@ def compute_sha256(data: bytes) -> str:
 
 def test_calibrator_thresholds(calibrator, name: str) -> Dict[str, Any]:
     """Analyze calibrator threshold behavior."""
-    thresholds = calibrator._thresholds if hasattr(calibrator, '_thresholds') else None
+    thresholds = calibrator._thresholds if hasattr(calibrator, "_thresholds") else None
 
     result = {
         "name": name,
@@ -125,21 +120,23 @@ def test_calibrator_thresholds(calibrator, name: str) -> Dict[str, Any]:
     }
 
     if thresholds is not None:
-        result.update({
-            "threshold_shape": thresholds.shape,
-            "threshold_min": float(thresholds.min()),
-            "threshold_max": float(thresholds.max()),
-            "threshold_mean": float(thresholds.mean()),
-            "threshold_median": float(np.median(thresholds)),
-            "num_channels": len(thresholds),
-        })
+        result.update(
+            {
+                "threshold_shape": thresholds.shape,
+                "threshold_min": float(thresholds.min()),
+                "threshold_max": float(thresholds.max()),
+                "threshold_mean": float(thresholds.mean()),
+                "threshold_median": float(np.median(thresholds)),
+                "num_channels": len(thresholds),
+            }
+        )
 
     return result
 
 
 def test_clipping_behavior(calibrator, test_data: np.ndarray) -> Dict[str, Any]:
     """Test percentile clipping behavior."""
-    if not hasattr(calibrator, '_apply_percentile_clip'):
+    if not hasattr(calibrator, "_apply_percentile_clip"):
         return {"name": calibrator.__class__.__name__, "clipping_supported": False}
 
     clipped = calibrator._apply_percentile_clip(test_data)
@@ -148,7 +145,7 @@ def test_clipping_behavior(calibrator, test_data: np.ndarray) -> Dict[str, Any]:
 
     # Compute percentage of values clipped
     total_vals = test_data.size
-    clipped_mask = (test_data != clipped)
+    clipped_mask = test_data != clipped
     pct_clipped = float(clipped_mask.sum()) / total_vals * 100
 
     return {
@@ -245,7 +242,9 @@ def compare_calibration_methods(
     # Entropy calibrator doesn't have explicit thresholds - it uses KL divergence
     # internally. The thresholds analysis will show has_thresholds=False.
     print(f"  Entropy calibrator: uses KL-divergence minimization (no explicit thresholds)")
-    print(f"  Cache round-trip: {'PASS' if results['entropy']['cache_roundtrip']['success'] and results['entropy']['cache_roundtrip']['sha256_match_file'] else 'FAIL'}")
+    print(
+        f"  Cache round-trip: {'PASS' if results['entropy']['cache_roundtrip']['success'] and results['entropy']['cache_roundtrip']['sha256_match_file'] else 'FAIL'}"
+    )
 
     # ---- Percentile Calibrator (IInt8MinMaxCalibrator) ----
     print("\n[2/3] Testing Percentile Calibrator (IInt8MinMaxCalibrator)...")
@@ -262,12 +261,22 @@ def compare_calibration_methods(
 
     results["percentile"]["thresholds"] = test_calibrator_thresholds(percentile_calib, "Percentile")
     results["percentile"]["clipping"] = test_clipping_behavior(percentile_calib, test_data)
-    results["percentile"]["cache_roundtrip"] = test_cache_roundtrip(percentile_calib, percentile_cache_file)
+    results["percentile"]["cache_roundtrip"] = test_cache_roundtrip(
+        percentile_calib, percentile_cache_file
+    )
 
-    print(f"  Percentile thresholds: {results['percentile']['thresholds']['num_channels']} channels")
-    print(f"  Threshold range: [{results['percentile']['thresholds']['threshold_min']:.4f}, {results['percentile']['thresholds']['threshold_max']:.4f}]")
-    print(f"  Clipping: {results['percentile']['clipping']['values_clipped_pct']:.2f}% of values clipped")
-    print(f"  Cache round-trip: {'PASS' if results['percentile']['cache_roundtrip']['success'] and results['percentile']['cache_roundtrip']['sha256_match_file'] else 'FAIL'}")
+    print(
+        f"  Percentile thresholds: {results['percentile']['thresholds']['num_channels']} channels"
+    )
+    print(
+        f"  Threshold range: [{results['percentile']['thresholds']['threshold_min']:.4f}, {results['percentile']['thresholds']['threshold_max']:.4f}]"
+    )
+    print(
+        f"  Clipping: {results['percentile']['clipping']['values_clipped_pct']:.2f}% of values clipped"
+    )
+    print(
+        f"  Cache round-trip: {'PASS' if results['percentile']['cache_roundtrip']['success'] and results['percentile']['cache_roundtrip']['sha256_match_file'] else 'FAIL'}"
+    )
 
     # ---- Comparison ----
     print("\n[3/3] Generating comparison analysis...")
@@ -308,15 +317,19 @@ def compare_calibration_methods(
             "percentile_threshold_selection": "Fixed percentile of activation distribution",
         },
         "cache_integrity": {
-            "entropy_sha256_match": results["entropy"]["cache_roundtrip"].get("sha256_match_file", False),
-            "percentile_sha256_match": results["percentile"]["cache_roundtrip"].get("sha256_match_file", False),
+            "entropy_sha256_match": results["entropy"]["cache_roundtrip"].get(
+                "sha256_match_file", False
+            ),
+            "percentile_sha256_match": results["percentile"]["cache_roundtrip"].get(
+                "sha256_match_file", False
+            ),
             "both_pass": (
                 results["entropy"]["cache_roundtrip"].get("sha256_match_file", False)
                 and results["percentile"]["cache_roundtrip"].get("sha256_match_file", False)
             ),
         },
         "recommendation": "Percentile calibration (99.99th) recommended for DLA INT8 deployment "
-                          "per arXiv:2608.11770 - achieves 95% vs 66-75% for entropy.",
+        "per arXiv:2608.11770 - achieves 95% vs 66-75% for entropy.",
     }
 
     return results
@@ -389,9 +402,11 @@ def test_build_engine_selection() -> Dict[str, Any]:
                     "calib_batch_size": call_kwargs.get("calib_batch_size"),
                 }
                 print(f"  ✓ Percentile calibrator selected correctly")
-                print(f"    percentile={call_kwargs.get('percentile')}, "
-                      f"calib_batches={call_kwargs.get('calib_batches')}, "
-                      f"calib_batch_size={call_kwargs.get('calib_batch_size')}")
+                print(
+                    f"    percentile={call_kwargs.get('percentile')}, "
+                    f"calib_batches={call_kwargs.get('calib_batches')}, "
+                    f"calib_batch_size={call_kwargs.get('calib_batch_size')}"
+                )
             else:
                 results["percentile"] = {"selected": False}
                 print(f"  ✗ Percentile calibrator NOT selected")
@@ -514,10 +529,9 @@ def main():
 
     cache_ok = all_results["method_comparison"]["comparison"]["cache_integrity"]["both_pass"]
     version_ok = all_results["cache_versioning"]["versions_differ"]
-    selection_ok = (
-        all_results["engine_selection"].get("percentile", {}).get("selected", False)
-        and all_results["engine_selection"].get("entropy", {}).get("selected", False)
-    )
+    selection_ok = all_results["engine_selection"].get("percentile", {}).get(
+        "selected", False
+    ) and all_results["engine_selection"].get("entropy", {}).get("selected", False)
 
     print(f"  Cache round-trip SHA256 match: {'PASS' if cache_ok else 'FAIL'}")
     print(f"  Cache versioning (entropy != percentile): {'PASS' if version_ok else 'FAIL'}")

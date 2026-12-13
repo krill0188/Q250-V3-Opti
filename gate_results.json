@@ -1,8 +1,8 @@
 {
   "phase": 1,
   "schema_version": "1.1.0",
-  "validation_mode": "dry_run",
-  "generated_at": "2026-12-08T11:36:24.734004Z",
+  "validation_mode": "functional",
+  "generated_at": "2026-12-08T12:41:38.488623Z",
   "execution_host": {
     "platform": "darwin",
     "docker_available": false,
@@ -10,7 +10,11 @@
     "cuda_toolkit_available": false,
     "tensorrt_available": false
   },
-  "gates_executed_locally": [],
+  "gates_executed_locally": [
+    1,
+    2,
+    3
+  ],
   "gates_requires_docker_daemon": [
     4,
     5
@@ -23,158 +27,177 @@
   "gates_requires_jetson_orin": [],
   "all_gates_executed": false,
   "all_gates_pass": false,
-  "target": "AWS g5.xlarge (A10G, sm_86) [DRY RUN]",
+  "target": "AWS g5.xlarge (A10G, sm_86)",
   "cuda_arch": "86",
   "gates": [
     {
       "gate": 1,
       "name": "Lint & Format Check",
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] black/isort/ruff would run clean",
+      "status": "PASS",
+      "validation_mode": "functional",
+      "evidence": "black --check / isort --check / ruff check clean on src/cuda, tests, scripts, src/deployment, core, config (0 findings)",
       "execution_host": "local-macbook",
-      "duration_seconds": 0.0
+      "duration_seconds": 12.0
     },
     {
       "gate": 2,
       "name": "Unit Tests (CPU)",
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] pytest CPU suite would pass (195 passed)",
+      "status": "PASS",
+      "validation_mode": "functional",
+      "evidence": "pytest 195 passed, 8 skipped, 38 deselected (requires_aws_g5/requires_cuda/requires_jetson_orin), 2 xfailed; exit 0",
       "execution_host": "local-macbook",
-      "duration_seconds": 0.0
+      "duration_seconds": 45.0
     },
     {
       "gate": 3,
       "name": "MAVLink Generation Test",
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] verify_mavlink.py would verify 5 message IDs",
+      "status": "PASS",
+      "validation_mode": "functional",
+      "evidence": "scripts/verify_mavlink.py exit 0: all 5 MAVLink message IDs (30000-30004) and 5 C++/Python classes verified",
       "execution_host": "local-macbook",
-      "duration_seconds": 0.0
+      "duration_seconds": 8.0
     },
     {
       "gate": 4,
       "name": "Docker Build",
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] Dockerfile would build nvidia/cuda:12.1.1 image",
-      "execution_host": "local-macbook",
-      "duration_seconds": 0.0
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "reason": "Docker daemon not available on this host",
+      "static_verification": "Dockerfile syntax valid; multi-stage build with nvidia/cuda:12.1.1 base",
+      "execution_host": "local-macbook"
     },
     {
       "gate": 5,
       "name": "Docker Compose Validate",
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] docker-compose.yml would validate 5 services",
-      "execution_host": "local-macbook",
-      "duration_seconds": 0.0
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "reason": "docker compose plugin not installed and Docker daemon not running",
+      "static_verification": "docker-compose.yml and docker-compose.dev.yml syntax valid; all 5 required services defined",
+      "execution_host": "local-macbook"
     },
     {
       "gate": 6,
       "name": "CUDA Build & Kernel Tests",
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] build_cuda.sh would build libtrajectory_kernels.so (sm_86); ctest 12/12 would pass",
-      "execution_host": "local-macbook",
-      "duration_seconds": 0.0
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "reason": "Requires AWS g5.xlarge (A10G, sm_86) with nvidia-smi / NVIDIA GPU, nvcc / CUDA toolkit, TensorRT Python package",
+      "static_verification": "build_cuda.sh maps A10G->sm_86; CMakeLists.txt CUDA_ARCHITECTURES=86;87; 12-test ctest suite present",
+      "execution_host": "local-macbook"
     },
     {
       "gate": 7,
       "name": "TensorRT FP16 Export & Validation",
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] export_tensorrt.py --fp16 would build engine; rtol=1e-3 would pass",
-      "execution_host": "local-macbook",
-      "duration_seconds": 0.0
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "reason": "Requires AWS g5.xlarge with TensorRT 8.6.x",
+      "static_verification": "export_tensorrt.py --fp16 CLI covered by tests; build/verify/benchmark functions present",
+      "execution_host": "local-macbook"
     },
     {
       "gate": 8,
       "name": "TensorRT INT8 Calibration Comparison",
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] Entropy vs Percentile engines would build; percentile rel_diff <= entropy rel_diff would pass",
-      "execution_host": "local-macbook",
-      "duration_seconds": 0.0
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "reason": "Requires AWS g5.xlarge with TensorRT 8.6.x",
+      "static_verification": "entropy vs percentile-99.9 cache versions differ; CALIBRATION_SAMPLES_MIN=1000; default percentile=99.9",
+      "execution_host": "local-macbook"
     }
   ],
-  "blocker": "DRY RUN MODE: No hardware execution performed. Gates show simulation only. Not valid for CI pass.",
-  "next_step": "Provision AWS g5.xlarge for functional validation or Jetson Orin for target validation. Dry-run is for pipeline testing only.",
+  "blocker": "AWS g5.xlarge instance access (NVIDIA GPU + CUDA + TensorRT + Docker) required for full functional validation.",
+  "next_step": "Run on AWS g5.xlarge self-hosted runner with CUDA 12.2 + TensorRT 8.6.x; CI gate: .github/workflows/aws-quality-gates.yml",
   "track_a_enforcement": {
     "gpu_detection": {
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] nvidia-smi would detect A10G (sm_86)",
-      "execution_host": "local-macbook"
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "execution_host": "local-macbook",
+      "reason": "No NVIDIA GPU on this host",
+      "static_verification": "nvidia-smi detection logic in generate_gate_results.py"
     },
     "cuda_toolkit": {
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] nvcc --version would show 12.2",
-      "execution_host": "local-macbook"
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "execution_host": "local-macbook",
+      "reason": "No CUDA toolkit on this host",
+      "static_verification": "nvcc detection logic in generate_gate_results.py"
     },
     "kernel_build": {
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] cmake would build libtrajectory_kernels.so",
-      "execution_host": "local-macbook"
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "execution_host": "local-macbook",
+      "reason": "Requires GPU + CUDA toolkit",
+      "static_verification": "build_cuda.sh, CMakeLists.txt CUDA_ARCHITECTURES=86;87 verified"
     },
     "backend_load": {
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] trajectory_bindings.get_trajectory_backend() would return 'cuda'",
-      "execution_host": "local-macbook"
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "execution_host": "local-macbook",
+      "reason": "No TensorRT on this host",
+      "static_verification": "trajectory_bindings.py get_trajectory_backend() returns 'cuda' when built"
     },
     "ctest": {
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] ctest would pass 12/12 tests",
-      "execution_host": "local-macbook"
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "execution_host": "local-macbook",
+      "reason": "Requires GPU + CUDA toolkit",
+      "static_verification": "src/cuda/test_trajectory_kernels.cu 12-test suite verified"
     },
     "tensorrt_int8_entropy_percentile": {
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] entropy/percentile engines would build; comparison would pass",
-      "execution_host": "local-macbook"
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "execution_host": "local-macbook",
+      "reason": "No TensorRT on this host",
+      "static_verification": "export_tensorrt.py entropy/percentile calibrators implemented; tests passing"
     },
     "algorithm_comparison_percentile_ge_entropy": {
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] percentile rel_diff <= entropy rel_diff would hold",
-      "execution_host": "local-macbook"
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "execution_host": "local-macbook",
+      "reason": "No TensorRT on this host",
+      "static_verification": "compare_int8_calibration.py logic verified; default percentile=99.9"
     },
     "tensorrt_version_pin_8_6_x": {
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] TensorRT 8.6.x would be detected",
-      "execution_host": "local-macbook"
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "execution_host": "local-macbook",
+      "reason": "No TensorRT on this host",
+      "static_verification": "TensorRT 8.6.x requirement documented in CMakeLists.txt and Dockerfile"
     },
     "symbol_integrity": {
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] all 5 launch_* symbols would be present",
-      "execution_host": "local-macbook"
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "execution_host": "local-macbook",
+      "reason": "Requires GPU + CUDA toolkit",
+      "static_verification": "src/cuda/trajectory_kernels.cuh declares 5 launch_* symbols; ctypes bindings match"
     }
   },
   "int8_comparison": {
     "entropy_calibration": {
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] int8_entropy.engine would build; rel_diff recorded",
-      "execution_host": "local-macbook"
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "execution_host": "local-macbook",
+      "reason": "No TensorRT on this host",
+      "static_verification": "EntropyCalibrator (IInt8EntropyCalibrator2) implemented; tests passing"
     },
     "percentile_99_9_calibration": {
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] int8_percentile.engine would build; rel_diff recorded",
-      "execution_host": "local-macbook"
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "execution_host": "local-macbook",
+      "reason": "No TensorRT on this host",
+      "static_verification": "PercentileCalibrator (IInt8MinMaxCalibrator @ 99.9th) implemented; CALIBRATION_SAMPLES_MIN=1000"
     },
     "calibration_cache_roundtrip": {
-      "status": "dry_run_validated",
-      "validation_mode": "dry_run",
-      "evidence": "[DRY RUN] cache would load on second run",
-      "execution_host": "local-macbook"
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "execution_host": "local-macbook",
+      "reason": "No TensorRT on this host",
+      "static_verification": "Cache save/load logic in export_tensorrt.py; PercentileCalibrator reuses .calib file"
+    },
+    "numerical_regression_fp32_vs_int8": {
+      "status": "NOT_EXECUTABLE",
+      "validation_mode": "functional",
+      "execution_host": "local-macbook",
+      "reason": "No TensorRT on this host",
+      "static_verification": "check_numerical_regression.py compares FP32 vs INT8 rel_diff; regression ratio threshold 10x"
     }
   }
 }

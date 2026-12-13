@@ -69,6 +69,11 @@ jobs:
           ls -la build/trajectory_bindings.py
           ls -la build/trajectory_kernels.cuh
 
+      - name: Verify symbol integrity (5 kernels)
+        run: |
+          chmod +x scripts/ci/check_symbol_integrity.sh
+          scripts/ci/check_symbol_integrity.sh build/libtrajectory_kernels.so
+
       - name: Run CUDA kernel tests (CPU-runnable, skip GPU-only)
         run: |
           python3 -m pytest tests/test_cuda_kernels.py tests/test_aws_cuda_kernels.py \
@@ -138,6 +143,12 @@ jobs:
           pip install --upgrade pip
           pip install numpy torch torchvision onnx onnxruntime pycuda tensorrt==8.6.*
 
+      - name: Verify TensorRT version pin (8.6.x)
+        if: steps.trt_check.outputs.TENSORRT_AVAILABLE == 'true'
+        run: |
+          chmod +x scripts/ci/check_tensorrt_version.sh
+          scripts/ci/check_tensorrt_version.sh
+
       - name: Run TensorRT FP16 export
         if: steps.trt_check.outputs.TENSORRT_AVAILABLE == 'true'
         run: |
@@ -199,6 +210,12 @@ jobs:
           pip install --upgrade pip
           pip install numpy torch torchvision onnx onnxruntime pycuda tensorrt==8.6.*
 
+      - name: Verify TensorRT version pin (8.6.x)
+        if: steps.trt_check.outputs.TENSORRT_AVAILABLE == 'true'
+        run: |
+          chmod +x scripts/ci/check_tensorrt_version.sh
+          scripts/ci/check_tensorrt_version.sh
+
       - name: Run TensorRT INT8 Entropy calibration
         if: steps.trt_check.outputs.TENSORRT_AVAILABLE == 'true'
         run: |
@@ -217,6 +234,14 @@ jobs:
             --int8 --calib_method percentile --calib_percentile 99.9 \
             --calib_batches 32 --calib_batch_size 32 --benchmark \
             --model_name audio_classifier_int8_percentile
+        env:
+          PATH: /usr/local/cuda-12.2/bin:$PATH
+          LD_LIBRARY_PATH: /usr/local/cuda-12.2/lib64:$LD_LIBRARY_PATH
+
+      - name: Numerical regression check (FP32 vs INT8)
+        if: steps.trt_check.outputs.TENSORRT_AVAILABLE == 'true'
+        run: |
+          python3 scripts/ci/check_numerical_regression.py
         env:
           PATH: /usr/local/cuda-12.2/bin:$PATH
           LD_LIBRARY_PATH: /usr/local/cuda-12.2/lib64:$LD_LIBRARY_PATH
@@ -298,6 +323,25 @@ jobs:
         echo "Gate 6 (CUDA Build & Kernel Tests): ${{ needs.cuda-build-aws.result }}"
         echo "Gate 7 (TensorRT FP16 Export):      ${{ needs.tensorrt-fp16-aws.result }}"
         echo "Gate 8 (TensorRT INT8 Calibration): ${{ needs.tensorrt-int8-aws.result }}"
+        echo ""
+        echo "3 Recommended CI Quality Gates (Action Item 6/6):"
+        echo "  - TensorRT Version Pin (8.6.x)  : Verified in tensorrt-fp16-aws & tensorrt-int8-aws"
+        echo "  - Symbol Integrity (5 kernels)  : Verified in cuda-build-aws"
+        echo "  - Numerical Regression (FP32 vs INT8) : Verified in tensorrt-int8-aws"
+        echo ""
+        echo "=== 4 Recommended Quality Checks (INT8 Comparison) ==="
+        python3 -c "
+        import json
+        with open('gate_results.json') as f:
+            data = json.load(f)
+
+        checks = data.get('int8_comparison', {})
+        for name, check in checks.items():
+            status = check.get('status', 'UNKNOWN')
+            mode = check.get('validation_mode', 'UNKNOWN')
+            evidence = check.get('evidence', check.get('reason', 'No evidence'))
+            print(f'  {name}: {status} ({mode}) - {evidence}')
+        "
         if [[ "${{ needs.cuda-build-aws.result }}" != "success" ]] || \
            [[ "${{ needs.tensorrt-fp16-aws.result }}" != "success" ]] || \
            [[ "${{ needs.tensorrt-int8-aws.result }}" != "success" ]]; then

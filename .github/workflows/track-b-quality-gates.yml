@@ -10,11 +10,27 @@ on:
       instance_type:
         description: 'CloudJetson instance type'
         required: false
-        default: 'agx-orin-64gb'
+        default: 'jetson-agx-orin-64gb'
         type: choice
         options:
-          - agx-orin-64gb
-          - orin-nx-16gb
+          - jetson-agx-orin-64gb
+          - jetson-orin-nx-16gb
+          - jetson-orin-nx-8gb
+      region:
+        description: 'CloudJetson region'
+        required: false
+        default: 'us-west-2'
+        type: string
+      instance_name:
+        description: 'Instance name tag'
+        required: false
+        default: 'q250-jetson-orin-track-b'
+        type: string
+      disk_size_gb:
+        description: 'Disk size in GB'
+        required: false
+        default: '200'
+        type: string
       validation_mode:
         description: 'Validation mode for gate_results.json'
         required: false
@@ -30,24 +46,24 @@ on:
         default: 'false'
         type: boolean
 
-  # Also trigger on tag push for release validation
   push:
     tags:
       - 'v*-track-b*'
 
-  # Scheduled weekly regression test
   schedule:
-    - cron: '0 3 * * 1'  # Monday 3 AM UTC
+    - cron: '0 3 * * 1'
 
 env:
-  JETSON_USER: jetson
+  CLOUDJETSON_API_BASE: https://api.cloudjetson.com/v1
+  JETSON_USER: ubuntu
   JETSON_PORT: 22
-  PROJECT_DIR: /home/jetson/Q250-V3-Opti
+  PROJECT_DIR: /home/ubuntu/Q250-V3-Opti
+  INSTANCE_TYPE: ${{ github.event.inputs.instance_type || 'jetson-agx-orin-64gb' }}
+  REGION: ${{ github.event.inputs.region || 'us-west-2' }}
+  INSTANCE_NAME: ${{ github.event.inputs.instance_name || 'q250-jetson-orin-track-b' }}
+  DISK_SIZE_GB: ${{ github.event.inputs.disk_size_gb || '200' }}
 
 jobs:
-  # ===========================================================================
-  # Provision Jetson Orin on CloudJetson
-  # ===========================================================================
   provision-jetson:
     name: "Provision CloudJetson Jetson Orin"
     runs-on: ubuntu-latest
@@ -60,38 +76,229 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install CloudJetson CLI
+      - name: Verify CloudJetson API key
+        if: env.CLOUDJETSON_API_KEY == ''
         run: |
-          pip install cloudjetson-cli 2>/dev/null || pip install git+https://github.com/seeed-studio/cloudjetson-cli.git
+          echo "::error::CLOUDJETSON_API_KEY secret not configured in GitHub repository settings"
+          echo "Get your API key from: https://cloudjetson.com/settings/api-keys"
+          exit 1
 
-      - name: Provision Jetson Orin Instance
-        id: provision
+      - name: Setup SSH key for CloudJetson
+        id: ssh_key
+        run: |
+          KEY_FILE="${HOME}/.ssh/q250_jetson_orin_cloudjetson_key"
+          KEY_NAME="q250-jetson-orin-cj-key-${GITHUB_RUN_ID}"
+
+          if [[ ! -f "${KEY_FILE}" ]]; then
+            mkdir -p "$(dirname "${KEY_FILE}")"
+            ssh-keygen -t ed25519 -f "${KEY_FILE}" -N "" -C "q250-jetson-orin-cloudjetson-${GITHUB_RUN_ID}"
+            chmod 600 "${KEY_FILE}"
+            echo "Created new SSH key: ${KEY_FILE}"
+          else
+            echo "Using existing SSH key: ${KEY_FILE}"
+          fi
+
+          SSH_PUBLIC_KEY=$(cat "${KEY_FILE}.pub")
+          echo "SSH_PUBLIC_KEY<<EOF" >> $GITHUB_OUTPUT
+          echo "${SSH_PUBLIC_KEY}" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+          echo "KEY_FILE=${KEY_FILE}" >> $GITHUB_OUTPUT
+          echo "KEY_NAME=${KEY_NAME}" >> $GITHUB_OUTPUT
+
+      - name: Upload SSH public key to CloudJetson
+        id: upload_key
         env:
           CLOUDJETSON_API_KEY: ${{ inputs.cloudjetson_api_key }}
+          CLOUDJETSON_API_BASE: ${{ env.CLOUDJETSON_API_BASE }}
         run: |
-          echo "Provisioning CloudJetson ${{ env.JETSON_USER }} instance..."
-          INSTANCE=$(cloudjetson instance create \
-            --type ${{ inputs.instance_type }} \
-            --ssh-key-generate \
-            --wait-ready \
-            --output json)
+          KEY_NAME="${{ steps.ssh_key.outputs.KEY_NAME }}"
+          SSH_PUBLIC_KEY="${{ steps.ssh_key.outputs.SSH_PUBLIC_KEY }}"
 
-          HOST=$(echo "$INSTANCE" | jq -r '.public_ip')
-          KEY_PATH=$(echo "$INSTANCE" | jq -r '.ssh_key_path')
+          RESPONSE=$(curl -s -X POST "${CLOUDJETSON_API_BASE}/ssh-keys"             -H "Authorization: Bearer ${CLOUDJETSON_API_KEY}"             -H "Content-Type: application/json"             -d "{\"name\": \"${KEY_NAME}\", \"public_key\": \"${SSH_PUBLIC_KEY}\}" 2>/dev/null || echo "{}")
 
-          echo "host=$HOST" >> $GITHUB_OUTPUT
-          echo "key_path=$KEY_PATH" >> $GITHUB_OUTPUT
-          echo "Instance provisioned: $HOST"
+          KEY_ID=$(echo "${RESPONSE}" | jq -r '.data.id // empty' 2>/dev/null || echo "")
 
-      - name: Verify SSH Access
+          if [[ -z "${KEY_ID}" ]]; then
+            KEY_LIST=$(curl -s -H "Authorization: Bearer ${CLOUDJETSON_API_KEY}"               "${CLOUDJETSON_API_BASE}/ssh-keys" 2>/dev/null || echo "{}")
+            KEY_ID=$(echo "${KEY_LIST}" | jq -r --arg n "${KEY_NAME}" '.data[] | select(.name == $n) | .id' 2>/dev/null || echo "")
+
+            if [[ -z "${KEY_ID}" ]]; then
+              echo "::warning::Could not upload or find SSH key, continuing anyway..."
+            else
+              echo "Using existing SSH key: ${KEY_ID}"
+            fi
+          else
+            echo "SSH key uploaded: ${KEY_ID}"
+          fi
+
+          echo "KEY_ID=${KEY_ID}" >> $GITHUB_OUTPUT
+
+      - name: Read user data script
+        id: user_data
         run: |
-          ssh -o StrictHostKeyChecking=no -i "${{ steps.provision.outputs.key_path }}" \
-            -p ${{ env.JETSON_PORT }} ${{ env.JETSON_USER }}@${{ steps.provision.outputs.host }} \
-            "echo 'SSH OK' && uname -a && nvidia-smi --query-gpu=name,compute_capability --format=csv,noheader"
+          USER_DATA_FILE="scripts/cloud/jetson-orin/user_data_jetson_orin.sh"
+          if [[ ! -f "${USER_DATA_FILE}" ]]; then
+            echo "::error::User data script not found: ${USER_DATA_FILE}"
+            exit 1
+          fi
+          USER_DATA_B64=$(base64 -w0 < "${USER_DATA_FILE}")
+          echo "USER_DATA_B64<<EOF" >> $GITHUB_OUTPUT
+          echo "${USER_DATA_B64}" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
 
-  # ===========================================================================
-  # Deploy Source Code & Artifacts to Jetson
-  # ===========================================================================
+      - name: Dry run validation
+        if: github.event.inputs.dry_run == 'true'
+        run: |
+          echo "=== DRY RUN - Configuration validated ==="
+          echo "Instance name: ${INSTANCE_NAME}"
+          echo "Instance type: ${INSTANCE_TYPE}"
+          echo "Region: ${REGION}"
+          echo "Disk size: ${DISK_SIZE_GB} GB"
+          echo "SSH key: ${{ steps.ssh_key.outputs.KEY_FILE }}"
+          echo "User data: scripts/cloud/jetson-orin/user_data_jetson_orin.sh"
+          echo "Would provision CloudJetson Jetson Orin instance now."
+          exit 0
+
+      - name: Provision CloudJetson instance
+        id: provision
+        if: github.event.inputs.dry_run != 'true'
+        env:
+          CLOUDJETSON_API_KEY: ${{ inputs.cloudjetson_api_key }}
+          CLOUDJETSON_API_BASE: ${{ env.CLOUDJETSON_API_BASE }}
+        run: |
+          KEY_ID="${{ steps.upload_key.outputs.KEY_ID }}"
+          USER_DATA_B64="${{ steps.user_data.outputs.USER_DATA_B64 }}"
+
+          echo "Provisioning CloudJetson Jetson Orin instance..."
+
+          RESPONSE_JSON=$(curl -s -X POST "${CLOUDJETSON_API_BASE}/instances"             -H "Authorization: Bearer ${CLOUDJETSON_API_KEY}"             -H "Content-Type: application/json"             -d "{\"name\": \"${INSTANCE_NAME}\", \"instance_type\": \"${INSTANCE_TYPE}\", \"region\": \"${REGION}\", \"ssh_key_id\": \"${KEY_ID}\", \"disk_size_gb\": ${DISK_SIZE_GB}, \"user_data\": \"${USER_DATA_B64}\", \"quantity\": 1}" 2>/dev/null || echo "{}")
+
+          INSTANCE_ID=$(echo "${RESPONSE_JSON}" | jq -r '.data.id // empty' 2>/dev/null || echo "")
+
+          if [[ -z "${INSTANCE_ID}" ]]; then
+            echo "::error::Failed to provision CloudJetson instance"
+            echo "API response: ${RESPONSE_JSON}"
+            exit 1
+          fi
+
+          echo "Instance requested: ${INSTANCE_ID}"
+
+          echo "Waiting for instance to be active (may take 3-5 minutes)..."
+          INSTANCE_IP=""
+          for i in $(seq 1 30); do
+            INSTANCE_JSON=$(curl -s -H "Authorization: Bearer ${CLOUDJETSON_API_KEY}"               "${CLOUDJETSON_API_BASE}/instances/${INSTANCE_ID}" 2>/dev/null || echo "{}")
+            STATUS=$(echo "${INSTANCE_JSON}" | jq -r '.data.status // "unknown"' 2>/dev/null || echo "unknown")
+            INSTANCE_IP=$(echo "${INSTANCE_JSON}" | jq -r '.data.public_ip // empty' 2>/dev/null || echo "")
+
+            if [[ "${STATUS}" == "active" || "${STATUS}" == "running" ]]; then
+              echo "Instance is active: ${INSTANCE_ID}"
+              break
+            fi
+
+            if [[ $i -eq 30 ]]; then
+              echo "::error::Instance not active after 30 attempts (status: ${STATUS})"
+              exit 1
+            fi
+            sleep 10
+          done
+
+          echo "Instance IP: ${INSTANCE_IP}"
+
+          echo "Waiting for SSH to be ready (cloud-init may take 3-5 minutes)..."
+          KEY_FILE="${{ steps.ssh_key.outputs.KEY_FILE }}"
+          for i in $(seq 1 30); do
+            if ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5               -i "${KEY_FILE}" ubuntu@"${INSTANCE_IP}" "echo 'SSH ready'" &>/dev/null; then
+              echo "SSH is ready on ${INSTANCE_IP}"
+              break
+            fi
+            if [[ $i -eq 30 ]]; then
+              echo "::error::SSH not ready after 30 attempts"
+              exit 1
+            fi
+            sleep 10
+          done
+
+          echo "Verifying Jetson Orin hardware on provisioned instance..."
+          VERIFICATION=$(ssh -o StrictHostKeyChecking=no -i "${KEY_FILE}" ubuntu@"${INSTANCE_IP}" "
+            echo 'Architecture:' \$(uname -m)
+            echo 'Jetson Model:' \$(cat /proc/device-tree/model 2>/dev/null | tr -d '\\\\0' || echo 'Unknown')
+            echo 'GPU:' \$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || echo 'N/A')
+            echo 'Compute Capability:' \$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null || echo 'N/A')
+            echo 'JetPack:' \$(dpkg -l | grep nvidia-jetpack | awk '{print \$3}' | head -1 || echo 'Unknown')
+            echo 'CUDA:' \$(nvcc --version 2>/dev/null | grep release | awk '{print \$5}' | head -1 || echo 'N/A')
+            echo 'DLA Cores:' \$(python3 -c \"import tensorrt as trt; l=trt.Logger(trt.Logger.WARNING); b=trt.Builder(l); print(b.num_DLA_cores)\" 2>/dev/null || echo 'TensorRT not available')
+          " 2>&1 || echo "Verification failed")
+
+          echo "${VERIFICATION}"
+
+          ARM64_CONFIRMED=false
+          SM87_CONFIRMED=false
+          if echo "${VERIFICATION}" | grep -q "aarch64"; then
+            ARM64_CONFIRMED=true
+            echo "ARM64 architecture confirmed"
+          else
+            echo "::warning::ARM64 not confirmed - check instance type"
+          fi
+
+          if echo "${VERIFICATION}" | grep -q "8.7"; then
+            SM87_CONFIRMED=true
+            echo "sm_87 compute capability confirmed"
+          else
+            echo "::warning::sm_87 not confirmed - check GPU"
+          fi
+
+          echo "INSTANCE_ID=${INSTANCE_ID}" >> $GITHUB_OUTPUT
+          echo "PUBLIC_IP=${INSTANCE_IP}" >> $GITHUB_OUTPUT
+          echo "KEY_FILE=${KEY_FILE}" >> $GITHUB_OUTPUT
+          echo "INSTANCE_TYPE=${INSTANCE_TYPE}" >> $GITHUB_OUTPUT
+          echo "REGION=${REGION}" >> $GITHUB_OUTPUT
+          echo "ARM64_CONFIRMED=${ARM64_CONFIRMED}" >> $GITHUB_OUTPUT
+          echo "SM87_CONFIRMED=${SM87_CONFIRMED}" >> $GITHUB_OUTPUT
+
+          echo "INSTANCE_ID=\"${INSTANCE_ID}\"" > "${GITHUB_WORKSPACE}/.cloudjetson_instance_info"
+          echo "PUBLIC_IP=\"${INSTANCE_IP}\"" >> "${GITHUB_WORKSPACE}/.cloudjetson_instance_info"
+          echo "KEY_FILE=\"${KEY_FILE}\"" >> "${GITHUB_WORKSPACE}/.cloudjetson_instance_info"
+          echo "REGION=\"${REGION}\"" >> "${GITHUB_WORKSPACE}/.cloudjetson_instance_info"
+          echo "INSTANCE_TYPE=\"${INSTANCE_TYPE}\"" >> "${GITHUB_WORKSPACE}/.cloudjetson_instance_info"
+          echo "PROVISIONED_AT=\"$(date -u '+%Y-%m-%d %H:%M:%S UTC')\"" >> "${GITHUB_WORKSPACE}/.cloudjetson_instance_info"
+          echo "ARM64_CONFIRMED=\"${ARM64_CONFIRMED}\"" >> "${GITHUB_WORKSPACE}/.cloudjetson_instance_info"
+          echo "SM87_CONFIRMED=\"${SM87_CONFIRMED}\"" >> "${GITHUB_WORKSPACE}/.cloudjetson_instance_info"
+
+          echo "Instance info saved to workspace"
+
+      - name: Provisioning Summary
+        if: always() && github.event.inputs.dry_run != 'true'
+        run: |
+          echo "## CloudJetson Jetson Orin Provisioning Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Item | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Action | Provision |" >> $GITHUB_STEP_SUMMARY
+          echo "| Instance Type | ${{ env.INSTANCE_TYPE }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Region | ${{ env.REGION }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Disk Size | ${{ env.DISK_SIZE_GB }} GB |" >> $GITHUB_STEP_SUMMARY
+
+          if [[ -n "${{ steps.provision.outputs.INSTANCE_ID }}" ]]; then
+            echo "| Instance ID | ${{ steps.provision.outputs.INSTANCE_ID }} |" >> $GITHUB_STEP_SUMMARY
+            echo "| Public IP | ${{ steps.provision.outputs.PUBLIC_IP }} |" >> $GITHUB_STEP_SUMMARY
+            echo "| ARM64 Confirmed | ${{ steps.provision.outputs.ARM64_CONFIRMED }} |" >> $GITHUB_STEP_SUMMARY
+            echo "| sm_87 Confirmed | ${{ steps.provision.outputs.SM87_CONFIRMED }} |" >> $GITHUB_STEP_SUMMARY
+            echo "| SSH Command | \`ssh -i ${{ steps.provision.outputs.KEY_FILE }} ubuntu@${{ steps.provision.outputs.PUBLIC_IP }}\` |" >> $GITHUB_STEP_SUMMARY
+            echo "| Est. Cost | ~$1.70/hour (AGX Orin 64GB) |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| Status | ${{ job.status }} |" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Instance info saved to workspace for downstream jobs." >> $GITHUB_STEP_SUMMARY
+
+      - name: Upload instance info artifact
+        if: always() && github.event.inputs.dry_run != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudjetson-instance-info
+          path: .cloudjetson_instance_info
+          retention-days: 7
+
   deploy-to-jetson:
     name: "Deploy Source to Jetson"
     needs: provision-jetson
@@ -110,33 +317,17 @@ jobs:
 
       - name: Deploy Project Source
         run: |
-          rsync -avz --progress \
-            --exclude='build/**' \
-            --exclude='venv*/**' \
-            --exclude='.git/**' \
-            --exclude='__pycache__/**' \
-            --exclude='*.mp4' \
-            --exclude='*.tar.gz' \
-            --exclude='*.log' \
-            -e "ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }}" \
-            ./ ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/
+          rsync -avz --progress             --exclude='build/**'             --exclude='venv*/**'             --exclude='.git/**'             --exclude='__pycache__/**'             --exclude='*.mp4'             --exclude='*.tar.gz'             --exclude='*.log'             -e "ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }}"             ./ ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/
 
       - name: Deploy Checkpoints
         if: hashFiles('checkpoints/**') != ''
         run: |
-          rsync -avz --progress \
-            -e "ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }}" \
-            checkpoints/ ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:/home/${{ env.JETSON_USER }}/checkpoints/
+          rsync -avz --progress             -e "ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }}"             checkpoints/ ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:/home/${{ env.JETSON_USER }}/checkpoints/
 
       - name: Verify Deployment
         run: |
-          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }} \
-            "ls -la ${{ env.PROJECT_DIR }}/ && ls -la /home/${{ env.JETSON_USER }}/checkpoints/ 2>/dev/null || echo 'No checkpoints dir'"
+          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}             "ls -la ${{ env.PROJECT_DIR }}/ && ls -la /home/${{ env.JETSON_USER }}/checkpoints/ 2>/dev/null || echo 'No checkpoints dir'"
 
-  # ===========================================================================
-  # GATE B1: DLA Execution & Layer Assignment
-  # ===========================================================================
   gate-b1-dla:
     name: "Gate B1: DLA Execution & Layer Assignment"
     needs: deploy-to-jetson
@@ -153,33 +344,21 @@ jobs:
 
       - name: Build CUDA Kernels (Prerequisite)
         run: |
-          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }} \
-            "cd ${{ env.PROJECT_DIR }} && chmod +x build_cuda.sh && ./build_cuda.sh Release"
+          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}             "cd ${{ env.PROJECT_DIR }} && chmod +x build_cuda.sh && ./build_cuda.sh Release"
 
       - name: Run Gate B1 Validation
         run: |
-          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }} \
-            "cd ${{ env.PROJECT_DIR }} && bash scripts/jetson_phase2_validate.sh 2>&1 | grep -A 50 'Gate 1: DLA' || true"
+          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}             "cd ${{ env.PROJECT_DIR }} && bash scripts/jetson_phase2_validate.sh 2>&1 | grep -A 50 'Gate 1: DLA' || true"
 
       - name: Collect DLA Evidence
         run: |
-          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }} \
-            "cat ${{ env.PROJECT_DIR }}/profiling/dla_core_count.txt 2>/dev/null || echo 'NO_DLA_CORE_COUNT'"
-          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }} \
-            "cat ${{ env.PROJECT_DIR }}/profiling/dla_benchmark.csv 2>/dev/null || echo 'NO_DLA_BENCHMARK'"
+          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}             "cat ${{ env.PROJECT_DIR }}/profiling/dla_core_count.txt 2>/dev/null || echo 'NO_DLA_CORE_COUNT'"
+          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}             "cat ${{ env.PROJECT_DIR }}/profiling/dla_benchmark.csv 2>/dev/null || echo 'NO_DLA_BENCHMARK'"
 
       - name: Download DLA Artifacts
         run: |
-          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/profiling/dla_core_count.txt \
-            ./gate_b1_dla_core_count.txt 2>/dev/null || echo "No dla_core_count.txt"
-          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/profiling/dla_benchmark.csv \
-            ./gate_b1_dla_benchmark.csv 2>/dev/null || echo "No dla_benchmark.csv"
+          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/profiling/dla_core_count.txt             ./gate_b1_dla_core_count.txt 2>/dev/null || echo "No dla_core_count.txt"
+          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/profiling/dla_benchmark.csv             ./gate_b1_dla_benchmark.csv 2>/dev/null || echo "No dla_benchmark.csv"
 
       - name: Upload Gate B1 Evidence
         uses: actions/upload-artifact@v4
@@ -190,9 +369,6 @@ jobs:
             gate_b1_dla_benchmark.csv
           retention-days: 30
 
-  # ===========================================================================
-  # GATE B2: Native INT8 .calib Cache Generation
-  # ===========================================================================
   gate-b2-int8-cache:
     name: "Gate B2: Native INT8 .calib Cache"
     needs: gate-b1-dla
@@ -209,21 +385,13 @@ jobs:
 
       - name: Run Gate B2 Validation (INT8 Calibration)
         run: |
-          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }} \
-            "cd ${{ env.PROJECT_DIR }} && bash scripts/jetson_phase2_validate.sh 2>&1 | grep -A 80 'Gate 2: Native INT8' || true"
+          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}             "cd ${{ env.PROJECT_DIR }} && bash scripts/jetson_phase2_validate.sh 2>&1 | grep -A 80 'Gate 2: Native INT8' || true"
 
       - name: Collect INT8 Cache Evidence
         run: |
-          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/tensorrt_models/calibration_cache_manifest.json \
-            ./gate_b2_calibration_cache_manifest.json 2>/dev/null || echo "No calibration_cache_manifest.json"
-          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/tensorrt_models/calibration_entropy_vs_percentile.json \
-            ./gate_b2_calibration_entropy_vs_percentile.json 2>/dev/null || echo "No calibration_entropy_vs_percentile.json"
-          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/tensorrt_models/calibration_rtol_verification.json \
-            ./gate_b2_calibration_rtol_verification.json 2>/dev/null || echo "No calibration_rtol_verification.json"
+          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/tensorrt_models/calibration_cache_manifest.json             ./gate_b2_calibration_cache_manifest.json 2>/dev/null || echo "No calibration_cache_manifest.json"
+          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/tensorrt_models/calibration_entropy_vs_percentile.json             ./gate_b2_calibration_entropy_vs_percentile.json 2>/dev/null || echo "No calibration_entropy_vs_percentile.json"
+          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/tensorrt_models/calibration_rtol_verification.json             ./gate_b2_calibration_rtol_verification.json 2>/dev/null || echo "No calibration_rtol_verification.json"
 
       - name: Upload Gate B2 Evidence
         uses: actions/upload-artifact@v4
@@ -235,9 +403,6 @@ jobs:
             gate_b2_calibration_rtol_verification.json
           retention-days: 30
 
-  # ===========================================================================
-  # GATE B3: Power/Thermal Profiling (MAXN, tegrastats 60s)
-  # ===========================================================================
   gate-b3-power-thermal:
     name: "Gate B3: Power/Thermal MAXN tegrastats 60s"
     needs: gate-b2-int8-cache
@@ -254,21 +419,13 @@ jobs:
 
       - name: Run Gate B3 Validation (Power/Thermal)
         run: |
-          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }} \
-            "cd ${{ env.PROJECT_DIR }} && bash scripts/jetson_phase2_validate.sh 2>&1 | grep -A 100 'Gate 4: MAXN' || true"
+          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}             "cd ${{ env.PROJECT_DIR }} && bash scripts/jetson_phase2_validate.sh 2>&1 | grep -A 100 'Gate 4: MAXN' || true"
 
       - name: Collect Thermal Evidence
         run: |
-          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/profiling/tegrastats_gate4_60s.log \
-            ./gate_b3_tegrastats_gate4_60s.log 2>/dev/null || echo "No tegrastats log"
-          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/profiling/tegrastats_gate4_60s.csv \
-            ./gate_b3_tegrastats_gate4_60s.csv 2>/dev/null || echo "No tegrastats CSV"
-          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/profiling/power_mode_verification.txt \
-            ./gate_b3_power_mode_verification.txt 2>/dev/null || echo "No power mode verification"
+          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/profiling/tegrastats_gate4_60s.log             ./gate_b3_tegrastats_gate4_60s.log 2>/dev/null || echo "No tegrastats log"
+          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/profiling/tegrastats_gate4_60s.csv             ./gate_b3_tegrastats_gate4_60s.csv 2>/dev/null || echo "No tegrastats CSV"
+          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/profiling/power_mode_verification.txt             ./gate_b3_power_mode_verification.txt 2>/dev/null || echo "No power mode verification"
 
       - name: Upload Gate B3 Evidence
         uses: actions/upload-artifact@v4
@@ -280,9 +437,6 @@ jobs:
             gate_b3_power_mode_verification.txt
           retention-days: 30
 
-  # ===========================================================================
-  # GATE B4: ARM64 sm_87 Engine Build & Deploy
-  # ===========================================================================
   gate-b4-arm64-engine:
     name: "Gate B4: ARM64 sm_87 Engine Build & Deploy"
     needs: gate-b3-power-thermal
@@ -299,27 +453,15 @@ jobs:
 
       - name: Run Gate B4 Validation (ARM64 Engine + Benchmarks)
         run: |
-          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }} \
-            "cd ${{ env.PROJECT_DIR }} && bash scripts/jetson_phase2_validate.sh 2>&1 | grep -A 150 'Gate 3: ARM64' || true"
-          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }} \
-            "cd ${{ env.PROJECT_DIR }} && bash scripts/jetson_phase2_validate.sh 2>&1 | grep -A 100 'Gate 5: ARM64' || true"
+          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}             "cd ${{ env.PROJECT_DIR }} && bash scripts/jetson_phase2_validate.sh 2>&1 | grep -A 150 'Gate 3: ARM64' || true"
+          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}             "cd ${{ env.PROJECT_DIR }} && bash scripts/jetson_phase2_validate.sh 2>&1 | grep -A 100 'Gate 5: ARM64' || true"
 
       - name: Collect ARM64 Engine Evidence
         run: |
-          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/deploy_package/engine_manifest.json \
-            ./gate_b4_engine_manifest.json 2>/dev/null || echo "No engine_manifest.json"
-          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/deploy_package/MANIFEST_PHASE2.txt \
-            ./gate_b4_MANIFEST_PHASE2.txt 2>/dev/null || echo "No MANIFEST_PHASE2.txt"
-          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/q250-v3-opti-phase2-jetson-orin-*.tar.gz \
-            ./ 2>/dev/null || echo "No deploy package"
-          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/q250-v3-opti-phase2-jetson-orin-*.tar.gz.sha256 \
-            ./ 2>/dev/null || echo "No SHA256"
+          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/deploy_package/engine_manifest.json             ./gate_b4_engine_manifest.json 2>/dev/null || echo "No engine_manifest.json"
+          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/deploy_package/MANIFEST_PHASE2.txt             ./gate_b4_MANIFEST_PHASE2.txt 2>/dev/null || echo "No MANIFEST_PHASE2.txt"
+          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/q250-v3-opti-phase2-jetson-orin-*.tar.gz             ./ 2>/dev/null || echo "No deploy package"
+          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/q250-v3-opti-phase2-jetson-orin-*.tar.gz.sha256             ./ 2>/dev/null || echo "No SHA256"
 
       - name: Upload Gate B4 Evidence
         uses: actions/upload-artifact@v4
@@ -332,9 +474,6 @@ jobs:
             q250-v3-opti-phase2-jetson-orin-*.tar.gz.sha256
           retention-days: 30
 
-  # ===========================================================================
-  # GATE B5: System Integration (jetson_verify.sh --full)
-  # ===========================================================================
   gate-b5-integration:
     name: "Gate B5: System Integration (--full)"
     needs: gate-b4-arm64-engine
@@ -351,24 +490,16 @@ jobs:
 
       - name: Run Full System Integration Validation
         run: |
-          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }} \
-            "cd ${{ env.PROJECT_DIR }} && ./scripts/jetson_verify.sh --full 2>&1 | tail -50"
+          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}             "cd ${{ env.PROJECT_DIR }} && ./scripts/jetson_verify.sh --full 2>&1 | tail -50"
 
       - name: Run Phase 2 Full Validation (6 Gates)
         run: |
-          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }} \
-            "cd ${{ env.PROJECT_DIR }} && bash scripts/jetson_phase2_validate.sh 2>&1 | tail -30"
+          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}             "cd ${{ env.PROJECT_DIR }} && bash scripts/jetson_phase2_validate.sh 2>&1 | tail -30"
 
       - name: Collect Final Validation Evidence
         run: |
-          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/phase2_validation_results.json \
-            ./gate_b5_phase2_validation_results.json 2>/dev/null || echo "No phase2_validation_results.json"
-          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/phase2_validation_summary.csv \
-            ./gate_b5_phase2_validation_summary.csv 2>/dev/null || echo "No phase2_validation_summary.csv"
+          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/phase2_validation_results.json             ./gate_b5_phase2_validation_results.json 2>/dev/null || echo "No phase2_validation_results.json"
+          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/phase2_validation_summary.csv             ./gate_b5_phase2_validation_summary.csv 2>/dev/null || echo "No phase2_validation_summary.csv"
 
       - name: Upload Gate B5 Evidence
         uses: actions/upload-artifact@v4
@@ -379,9 +510,6 @@ jobs:
             gate_b5_phase2_validation_summary.csv
           retention-days: 30
 
-  # ===========================================================================
-  # ENFORCE ALL GATES PASS
-  # ===========================================================================
   enforce-all-gates:
     name: "Enforce All 5 Mandatory Gates PASS"
     needs: [gate-b1-dla, gate-b2-int8-cache, gate-b3-power-thermal, gate-b4-arm64-engine, gate-b5-integration]
@@ -399,32 +527,23 @@ jobs:
       - name: Validate All Gates
         id: validate
         run: |
-          python3 scripts/ci/validate_track_b_gates.py \
-            --gate1 evidence/gate-b1-dla-evidence/gate_b1_dla_benchmark.csv \
-            --gate2 evidence/gate-b2-int8-evidence/gate_b2_calibration_cache_manifest.json \
-            --gate3 evidence/gate-b3-thermal-evidence/gate_b3_tegrastats_gate4_60s.csv \
-            --gate4 evidence/gate-b4-arm64-evidence/gate_b4_engine_manifest.json \
-            --gate5 evidence/gate-b5-integration-evidence/gate_b5_phase2_validation_results.json \
-            --json-output
+          python3 scripts/ci/validate_track_b_gates.py             --gate1 evidence/gate-b1-dla-evidence/gate_b1_dla_benchmark.csv             --gate2 evidence/gate-b2-int8-evidence/gate_b2_calibration_cache_manifest.json             --gate3 evidence/gate-b3-thermal-evidence/gate_b3_tegrastats_gate4_60s.csv             --gate4 evidence/gate-b4-arm64-evidence/gate_b4_engine_manifest.json             --gate5 evidence/gate-b5-integration-evidence/gate_b5_phase2_validation_results.json             --json-output
 
       - name: Check Validation Result
         if: failure()
         run: |
-          echo "❌ TRACK B MANDATORY QUALITY GATE FAILURE"
-          echo "Deployment BLOCKED — review gate evidence above"
+          echo "TRACK B MANDATORY QUALITY GATE FAILURE"
+          echo "Deployment BLOCKED -- review gate evidence above"
           exit 1
 
       - name: Success Summary
         if: success()
         run: |
-          echo "✅ ALL 5 MANDATORY TRACK B QUALITY GATES PASSED"
+          echo "ALL 5 MANDATORY TRACK B QUALITY GATES PASSED"
           echo ""
-          echo "Track B Status: COMPLETE — Ready for production deployment"
+          echo "Track B Status: COMPLETE -- Ready for production deployment"
           echo "Stop Condition: Track B PASS - ready for production deployment"
 
-  # ===========================================================================
-  # GENERATE GATE_RESULTS.JSON (Track B target mode)
-  # ===========================================================================
   track-b-gate-results:
     name: "Track B gate_results.json Generation"
     needs: [enforce-all-gates]
@@ -442,15 +561,11 @@ jobs:
 
       - name: Generate gate_results.json on Jetson (target mode)
         run: |
-          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }} \
-            "cd ${{ env.PROJECT_DIR }} && python3 scripts/generate_gate_results.py --validation-mode ${{ github.event.inputs.validation_mode }}"
+          ssh -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -p ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}             "cd ${{ env.PROJECT_DIR }} && python3 scripts/generate_gate_results.py --validation-mode ${{ github.event.inputs.validation_mode }}"
 
       - name: Download gate_results.json from Jetson
         run: |
-          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }} \
-            ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/gate_results.json \
-            ./gate_results.json
+          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/gate_results.json             ./gate_results.json
 
       - name: Validate gate_results.json schema
         run: |
@@ -458,21 +573,7 @@ jobs:
 
       - name: Enforce target mode validation
         run: |
-          python3 -c "
-          import json
-          with open('gate_results.json') as f:
-              data = json.load(f)
-          if data['validation_mode'] != 'target':
-              print(f'❌ Track B must produce target mode gate_results.json, got {data[\"validation_mode\"]}')
-              exit(1)
-          if data['phase'] != 2:
-              print(f'❌ Track B requires phase=2, got phase={data[\"phase\"]}')
-              exit(1)
-          assert data['all_gates_pass'] == True
-          assert data['all_gates_executed'] == True
-          print('✅ Track B Target validation: ALL 5 CRITICAL GATES PASSED')
-          print('✅ Stop condition SATISFIED: T-01~T-05 DoD verified on Jetson Orin')
-          "
+          python3 -c "import json; f=open('gate_results.json'); data=json.load(f); f.close(); assert data['validation_mode']=='target', f'Track B must produce target mode, got {data["validation_mode"]}'; assert data['phase']==2, f'Track B requires phase=2, got phase={data["phase"]}'; assert data['all_gates_pass']==True; assert data['all_gates_executed']==True; print('Track B Target validation: ALL 5 CRITICAL GATES PASSED'); print('Stop condition SATISFIED: T-01~T-05 DoD verified on Jetson Orin')"
 
       - name: Upload final gate_results.json
         uses: actions/upload-artifact@v4
@@ -481,9 +582,6 @@ jobs:
           path: gate_results.json
           retention-days: 30
 
-  # ===========================================================================
-  # Cleanup CloudJetson Instance (always run)
-  # ===========================================================================
   cleanup-jetson:
     name: "Cleanup CloudJetson Instance"
     needs: [track-b-gate-results]
@@ -497,5 +595,5 @@ jobs:
           CLOUDJETSON_API_KEY: ${{ inputs.cloudjetson_api_key }}
         run: |
           echo "Terminating CloudJetson instance..."
-          cloudjetson instance terminate --ip ${{ needs.provision-jetson.outputs.jetson_host }} || true
+          curl -s -X DELETE "${{ env.CLOUDJETSON_API_BASE }}/instances/${{ needs.provision-jetson.outputs.jetson_host }}"             -H "Authorization: Bearer ${{ env.CLOUDJETSON_API_KEY }}" || true
           echo "Instance terminated"
