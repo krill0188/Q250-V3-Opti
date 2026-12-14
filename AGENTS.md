@@ -13,35 +13,38 @@ If the stop condition appears to be met, the leader should raise a motion for th
 
 ## Kanban Summary
 
-- Triage: 0 | Todo: 16 | Ready (queued): 0 | Running: 2 | Blocked: 18 | In review: 0 | Done: 30
+- Triage: 1 | Todo: 215 | Ready (queued): 2 | Running: 0 | Blocked: 128 | In review: 0 | Done: 910
+
+**Triage tasks:**
+- `t_4cf84bfe` assignee=developer — Verify ARM64 TensorRT engine build gate for JetPack 6.x
 
 **Todo tasks:**
-- `t_2ee30393` assignee=developer — Implement calibration improvements: CLI args (--calib_batche
-- `t_239faff6` assignee=developer — Build and validate CUDA kernels (libtrajectory_kernels.so) o
-- `t_e79e2d72` assignee=researcher — Run TensorRT INT8 calibration validation (entropy vs percent
-- `t_4db858cf` assignee=devops — Verify CI/build pipeline integration with cloud GPU environm
-- `t_7e37d686` assignee=tester — Design and implement CUDA/TensorRT test fixtures and benchma
-- ... +11 more
+- `t_095d1e6f` assignee=developer — Package deployment artifact with MANIFEST.txt, SHA256, tar.g
+- `t_6dc4ee46` assignee=reviewer — Review all pipeline quality gate results and confirm DoD cri
+- `t_9dea303f` assignee=developer — [Track A] Execute Phase 1 quality gate validation on AWS g5.
+- `t_9e47b97b` assignee=developer — [Track A] Register self-hosted GitHub runner on g5.xlarge (l
+- `t_995d1261` assignee=developer — Configure AWS credentials and GitHub PAT for Phase 1 CI pipe
+- ... +210 more
 
-**Running tasks:**
-- `t_a8822365` assignee=reviewer — Validate INT8 calibration algorithm correctness (entropy vs 
-- `t_404560c4` assignee=developer — Execute Track B gates on Jetson Orin: DLA engine build, nati
+**Ready (queued) tasks:**
+- `t_fc8cb2cc` assignee=? — test
+- `t_e516a92f` assignee=? — test
 
 **Blocked tasks:**
-- `t_e422abdb` assignee=developer — [Developer] Jetson Orin에서 CUDA 커널 빌드 및 검증
-- `t_030f0a53` assignee=devops — [DevOps] CI Lint/Format 수정 및 Jetson 빌드 환경 검증 스크립트 준비
-- `t_40ece852` assignee=researcher — [Researcher] TensorRT INT8 캘리브레이션 전략 검증 및 Jetson Orin 베스트 프랙
-- `t_72c75ff8` assignee=tester — [Tester] CUDA/TensorRT 검증 테스트 설계 및 테스트 픽스처 준비
-- `t_fe13bd88` assignee=researcher — Validate TensorRT INT8 calibration strategy with agreed spec
-- ... +13 more
+- `t_e29fef99` assignee=tester — Verify validation results and update Track A task statuses
+- `t_7e611725` assignee=developer — Execute CUDA build and ctest validation
+- `t_a78931e1` assignee=devops — Execute CI quality gates 1-8 validation
+- `t_b7aa299f` assignee=developer — Run CUDA build and ctest suite
+- `t_95bd5382` assignee=developer — Run Python bindings validation
+- ... +123 more
 
-**Last heartbeat:** 2026-11-27T04:20:18.412626+00:00
+**Last heartbeat:** 2026-12-14T13:22:04.799705+00:00
 
 ## Recent Decisions
 
-- `[t_3456f063]` ✅ Jetson Orin target access blocker - how to proceed with T-01
-- `[t_3e0445d2]` ✅ Coordinate Jetson Orin target validation execution
-- `[t_4f744038]` ✅ Coordinate final Jetson Orin target validation for T-01~T-05
+- `[t_03030444]` ✅ Path forward for T-01~T-05 DoD validation: Track A (AWS g5.x
+- `[t_049aec01]` ✅ Credential blocker on Track A: wait for user AWS credentials
+- `[t_0502e9cf]` ✅ Assess blocked Jetson Orin tasks
 
 ## Workflow
 

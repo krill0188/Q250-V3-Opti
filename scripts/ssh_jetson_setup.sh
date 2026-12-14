@@ -212,12 +212,62 @@ stage_dla() {
     log_stage "STAGE 4: DLA (Deep Learning Accelerator) Testing"
 
     log_info "Checking DLA availability on Jetson Orin..."
-    ssh_cmd "cd ${REMOTE_PROJECT_DIR} && python3 -c \"\nimport tensorrt as trt\nlogger = trt.Logger(trt.Logger.WARNING)\nbuilder = trt.Builder(logger)\nprint(f'DLA cores: {builder.num_DLA_cores}')\nprint(f'FP16: {builder.platform_has_fast_fp16}')\nprint(f'INT8: {builder.platform_has_fast_int8}')\nfor i in range(builder.num_DLA_cores):\n    print(f'DLA core {i} supported')\n\" 2>/dev/null || echo 'TensorRT not available or DLA not supported'" \
-        || log_warn "DLA check failed or not available"
+    run_remote_python <<'PYEOF' 2>/dev/null || log_warn "DLA check failed or not available"
+import tensorrt as trt
+logger = trt.Logger(trt.Logger.WARNING)
+builder = trt.Builder(logger)
+print(f'DLA cores: {builder.num_DLA_cores}')
+print(f'FP16: {builder.platform_has_fast_fp16}')
+print(f'INT8: {builder.platform_has_fast_int8}')
+for i in range(builder.num_DLA_cores):
+    print(f'DLA core {i} supported')
+PYEOF
 
-    log_info "Testing DLA execution with INT8 engine (if DLA available)..."
-    ssh_cmd "cd ${REMOTE_PROJECT_DIR} && python3 -c \"\nimport os\nimport tensorrt as trt\nimport pycuda.driver as cuda\nimport numpy as np\n\nengine_path = 'tensorrt_models/audio_classifier_percentile.engine'\nif not os.path.exists(engine_path):\n    engine_path = 'tensorrt_models/audio_classifier.engine'\n\nif not os.path.exists(engine_path):\n    print('No engine found, skipping DLA test')\n    exit(0)\n\nlogger = trt.Logger(trt.Logger.WARNING)\nruntime = trt.Runtime(logger)\nwith open(engine_path, 'rb') as f:\n    engine = runtime.deserialize_cuda_engine(f.read())\n\nprint(f'Engine: {engine_path}')\nprint(f'Layers: {engine.num_layers}')\nprint(f'DLA cores available: {trt.Builder(logger).num_DLA_cores}')\n\n# Try to create execution context with DLA\ncontext = engine.create_execution_context()\nif context:\n    print('Execution context created successfully')\n    # Check if any layers can run on DLA\n    for i in range(engine.num_layers):\n        layer = engine.get_layer(i)\n        if layer.precision == trt.DataType.INT8:\n            print(f'  Layer {i} ({layer.name}): {layer.type} - INT8')\n\" 2>/dev/null || echo 'DLA test requires TensorRT and engine files'" \
-        || log_warn "DLA test skipped or failed"
+    log_info "Running comprehensive DLA execution mode validation (DEFAULT/ALLOW/FORCE/FORBID)..."
+    run_remote_python <<'PYEOF' 2>/dev/null || log_warn "DLA mode validation failed or engine not available"
+from src.jetson.dla_mode_validator import (
+    detect_dla_cores,
+    run_dla_mode_validation,
+    print_dla_mode_summary,
+)
+import os
+
+hw = detect_dla_cores()
+print(f'DLA cores: {hw["dla_cores"]}')
+print(f'FP16: {hw["fp16_supported"]}')
+print(f'INT8: {hw["int8_supported"]}')
+
+if hw["dla_cores"] == 0:
+    print('No DLA cores available')
+    exit(0)
+
+engine_paths = [
+    'tensorrt_models/audio_classifier_percentile.engine',
+    'tensorrt_models/audio_classifier.engine',
+]
+engine_path = None
+for p in engine_paths:
+    if os.path.exists(p):
+        engine_path = p
+        break
+
+if not engine_path:
+    print('No engine found, skipping DLA mode validation')
+    exit(0)
+
+print(f'Using engine: {engine_path}')
+
+report = run_dla_mode_validation(
+    engine_path=engine_path,
+    output_report='reports/dla_mode_validation.json',
+    benchmark_runs=100,
+    warmup_runs=10,
+    input_shape=(1, 1, 157, 40),
+    dla_core=0,
+)
+
+print_dla_mode_summary(report)
+PYEOF
 
     log_info "DLA test completed"
 }
