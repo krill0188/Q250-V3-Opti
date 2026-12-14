@@ -72,8 +72,8 @@ Q250-V3-Opti/
 | **Phase 1** | 10 | 2주 | 인프라 (ROS2, MAVLink, Docker, CI/CD) | ✅ 완료 |
 | **Phase 2** | 10 | 3주 | 음성인식 (faster-whisper + VAD) | ✅ 완료 |
 | **Phase 3** | 10 | 4주 | Non-GPS 융합 (VIO, Optical Flow, EKF2) | ✅ 구현 완료 |
-| **Phase 4** | 7 | 3주 | 다이브 어택 (MPC, 기만 패턴, 풀업) | 🔄 설계 완료 |
-| **Phase 5** | 13 | 4주 | 기만 엔진 + Silvus 통신 백본 | 🔄 설계 완료 |
+| **Phase 4** | 7 | 3주 | 다이브 어택 (MPC, 기만 패턴, 풀업) | ✅ 구현 완료 |
+| **Phase 5** | 13 | 4주 | 기만 엔진 + Silvus 통신 백본 | ✅ 구현 완료 |
 | **Phase 6** | 8 | 2주 | 위험 분석 + 안전 게이트 | 🔄 설계 완료 |
 | **Phase 7** | 15 | 3주 | 통합/검증 (SITL, 실외 비행) | 🔄 설계 완료 |
 | **Phase 8** | 6 | 3주 | **충돌 회피 (APF+VO)** | ✅ 구현 완료 |
@@ -234,12 +234,12 @@ mavlink-check     # 커스텀 메시지 확인
 |-------|---------|------|------|
 | Phase 1: 인프라 | 10 | ✅ 완료 | Docker, CI/CD, MAVLink, 브릿지 |
 | Phase 2: 음성 | 10 | ✅ 완료 | faster-whisper + VAD 검증됨 |
-| Phase 3: Non-GPS | 10 | 🔄 설계 완료 | MASt3R-SLAM 후보 추가 |
-| Phase 4: 다이브 | 7 | 🔄 설계 완료 | MPC, 기만 패턴, 풀업 |
-| Phase 5: 기만+통신 | 13 | 🔄 설계 완료 | Silvus + IQP + 재최적화 |
+| Phase 3: Non-GPS | 10 | ✅ 구현 완료 | VIO, Optical Flow, EKF2 21-state |
+| Phase 4: 다이브 | 7 | ✅ 구현 완료 | MPC/LUT/기하학적, 5종 기만, 풀업 |
+| Phase 5: 기만+통신 | 13 | ✅ 구현 완료 | 위협평가/기만엔진/검증/Silvus/조정자 |
 | Phase 6: 안전 | 8 | 🔄 설계 완료 | LLM 위험 분석 + 중재자 |
 | Phase 7: 통합 | 15 | 🔄 설계 완료 | SITL, 실외 비행 |
-| **Phase 8: 충돌 회피** | **6** | **🔄 설계 완료** | **APF+VO** |
+| **Phase 8: 충돌 회피** | **6** | **✅ 구현 완료** | **APF+VO** |
 
 ---
 
@@ -279,6 +279,12 @@ sha256sum -c *.sha256
 ---
 
 ## 🚀 릴리즈 정보
+
+### v0.6.0 (2026-12-15)
+- **Phase 5 구현 완료**: 기만 엔진 + Silvus 통신 백본 전체 (위협 평가 10Hz, 기만 엔진 5Hz, 검증 레이어, 링크 품질/채널 전환, 우선순위 큐, MAVLink 브릿지, 기만-다이브 조정자)
+- **Phase 4 구현 완료**: 다이브 어택 (MPC/LUT/기하학적 3계층, 5종 기만 패턴, 4종 풀업 트리거, FSM)
+- **전체 테스트**: Non-GPS 24 + Collision Avoidance 29 = 53/53 통과
+- **새 모듈**: deception/(7), swarm/(4), integration/coordinator, scripts/sim_threats
 
 ### v0.5.0 (2026-12-14)
 - **Phase 3 구현 완료**: Non-GPS 자율성 모듈 전체 (VIO, Optical Flow, EKF2 21-state, 데이터 파이프라인, 학습/튜닝)
