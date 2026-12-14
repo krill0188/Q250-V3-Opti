@@ -76,7 +76,7 @@ jobs:
             build/libtrajectory_kernels.so
             build/trajectory_bindings.py
             build/trajectory_kernels.cuh
-        retention-days: 7
+          retention-days: 7
 
   # ---------------------------------------------------------------------------
   # Gate 7: TensorRT FP16 Export & Validation (AWS g5.xlarge)
@@ -137,7 +137,7 @@ jobs:
           name: tensorrt-fp16-aws-artifacts
           path: |
             **/*.engine
-        retention-days: 7
+          retention-days: 7
 
   # ---------------------------------------------------------------------------
   # Gate 8: TensorRT INT8 Calibration Comparison (Entropy vs Percentile 99.9)
@@ -219,14 +219,14 @@ jobs:
         with:
           name: gate-results-aws
           path: gate_results.json
-        retention-days: 30
+          retention-days: 30
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
         with:
           name: coverage-aws
           path: coverage.json
-        retention-days: 30
+          retention-days: 30
 
   # ---------------------------------------------------------------------------
   # Summary: AWS Quality Gates Report

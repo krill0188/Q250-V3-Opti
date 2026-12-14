@@ -97,11 +97,15 @@ jobs:
         fetch-depth: 0
 
     - name: Verify Lambda Labs API key
-      if: env.LAMBDA_API_KEY == ''
+      env:
+        LAMBDA_API_KEY: ${{ secrets.LAMBDA_API_KEY }}
       run: |
-        echo "::error::LAMBDA_API_KEY secret not configured in GitHub repository settings"
-        echo "Get your API key from: https://cloud.lambdalabs.com/settings/api-keys"
-        exit 1
+        if [[ -z "${LAMBDA_API_KEY}" ]]; then
+          echo "::error::LAMBDA_API_KEY secret not configured in GitHub repository settings"
+          echo "Get your API key from: https://cloud.lambdalabs.com/settings/api-keys"
+          exit 1
+        fi
+        echo "LAMBDA_API_KEY is configured"
 
     - name: Provision Lambda Labs instance
       id: provision

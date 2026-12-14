@@ -84,12 +84,15 @@ jobs:
       with:
         fetch-depth: 0
     - name: Verify CloudJetson API key
-      if: env.CLOUDJETSON_API_KEY == ''
-      run: 'echo "::error::CLOUDJETSON_API_KEY secret not configured in GitHub repository settings"
-
-        echo "Get your API key from: https://cloudjetson.com/settings/api-keys"
-
-        exit 1'
+      env:
+        CLOUDJETSON_API_KEY: ${{ secrets.CLOUDJETSON_API_KEY }}
+      run: |
+        if [[ -z "${CLOUDJETSON_API_KEY}" ]]; then
+          echo "::error::CLOUDJETSON_API_KEY secret not configured in GitHub repository settings"
+          echo "Get your API key from: https://cloudjetson.com/settings/api-keys"
+          exit 1
+        fi
+        echo "CLOUDJETSON_API_KEY is configured"
     - name: Setup SSH key for CloudJetson
       id: ssh_key
       run: "KEY_FILE=\"${HOME}/.ssh/q250_jetson_orin_cloudjetson_key\"\nKEY_NAME=\"q250-jetson-orin-cj-key-${GITHUB_RUN_ID}\"\n\nif [[ ! -f \"${KEY_FILE}\" ]]; then\n  mkdir -p \"$(dirname \"${KEY_FILE}\")\"\n  ssh-keygen -t ed25519 -f \"${KEY_FILE}\" -N \"\" -C \"q250-jetson-orin-cloudjetson-${GITHUB_RUN_ID}\"\n  chmod 600 \"${KEY_FILE}\"\n  echo \"Created new SSH key: ${KEY_FILE}\"\nelse\n  echo \"Using existing SSH key: ${KEY_FILE}\"\nfi\n\nSSH_PUBLIC_KEY=$(cat \"${KEY_FILE}.pub\")\necho \"SSH_PUBLIC_KEY<<EOF\" >> $GITHUB_OUTPUT\necho \"${SSH_PUBLIC_KEY}\" >> $GITHUB_OUTPUT\necho \"EOF\" >> $GITHUB_OUTPUT\necho \"KEY_FILE=${KEY_FILE}\" >> $GITHUB_OUTPUT\necho \"KEY_NAME=${KEY_NAME}\" >> $GITHUB_OUTPUT"

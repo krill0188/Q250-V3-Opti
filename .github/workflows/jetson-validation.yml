@@ -72,7 +72,7 @@ jobs:
           mkdir -p ~/.ssh
           echo "${JETSON_KEY_BASE64}" | base64 -d > ~/.ssh/jetson_key
           chmod 600 ~/.ssh/jetson_key
-          echo "JETSON_KEY=~/.ssh/jetson_key" >> $GITHUB_ENV
+          echo "JETSON_KEY=${HOME}/.ssh/jetson_key" >> $GITHUB_ENV
 
       - name: Configure Jetson host from input
         if: github.event.inputs.jetson_host != ''
@@ -94,7 +94,7 @@ jobs:
             --host "${JETSON_HOST}"
             --user "${JETSON_USER}"
             --port "${JETSON_PORT}"
-            --key "${JETSON_KEY:-~/.ssh/id_ed25519}"
+            --key "${JETSON_KEY:-${HOME}/.ssh/id_ed25519}"
             --stage "${STAGE}"
           )
           [[ "${SKIP_DEPLOY}" == "true" ]] && ARGS+=(--skip-deploy)
@@ -209,7 +209,7 @@ jobs:
           mkdir -p ~/.ssh
           echo "${JETSON_KEY_BASE64}" | base64 -d > ~/.ssh/jetson_key
           chmod 600 ~/.ssh/jetson_key
-          echo "JETSON_KEY=~/.ssh/jetson_key" >> $GITHUB_ENV
+          echo "JETSON_KEY=${HOME}/.ssh/jetson_key" >> $GITHUB_ENV
 
       - name: Run quick validation (build + smoke test only)
         env:
@@ -221,6 +221,6 @@ jobs:
             --host "${JETSON_HOST}" \
             --user "${JETSON_USER}" \
             --port "${JETSON_PORT}" \
-            --key "${JETSON_KEY:-~/.ssh/id_ed25519}" \
+            --key "${JETSON_KEY:-${HOME}/.ssh/id_ed25519}" \
             --stage "${STAGE}" \
             --skip-deploy
