@@ -1,0 +1,58 @@
+# 다이브 어택 파라미터 설정
+# Pydantic v2 스키마 검증용
+
+dive:
+  # === 하드 제약 (안전 게이트 P0 - 절대 위반 불가) ===
+  max_dive_speed_mps: 80.0
+  max_dive_angle_deg: 80.0
+  min_pullup_alt_m: 30.0
+  max_dive_duration_s: 20.0
+  
+  # === 풀업 기동 파라미터 ===
+  max_pullup_pitch_rate_dps: 30.0
+  pullup_thrust_factor: 1.2
+  
+  # === MPC 설정 ===
+  mpc_horizon_steps: 20
+  mpc_dt: 0.05  # 20Hz
+  mpc_state_weights: [10.0, 10.0, 100.0, 1.0, 1.0, 1.0, 0.1, 0.1, 0.1]
+  mpc_control_weights: [0.1, 0.1, 0.1, 0.1]
+  
+  # === LUT 캐시 설정 ===
+  lut_max_entries: 1000
+  lut_quantization:
+    alt_m: 10
+    angle_deg: 5
+    speed_mps: 5
+    pullup_m: 10
+  lut_persistence_path: "config/dive/lut_cache.json"
+  
+  # === 기만 패턴 기본값 ===
+  patterns:
+    spiral_dive:
+      radius_m: 100.0
+      turn_rate_dps: 20.0
+      descent_rate_mps: 10.0
+    sine_dive:
+      amplitude_deg: 20.0
+      frequency_hz: 0.5
+      descent_rate_mps: 10.0
+    random_jink:
+      max_angle_change_deg: 30.0
+      min_segment_s: 1.0
+      descent_rate_mps: 10.0
+    fake_crash:
+      dive_angle_deg: 80.0
+      duration_s: 3.0
+      pullup_alt_m: 40.0
+    multi_pulse:
+      pulse_count: 4
+      pulse_interval_s: 2.0
+      pattern_sequence: ["spiral_dive", "sine_dive", "random_jink"]
+  
+  # === 풀업 트리거 임계값 ===
+  triggers:
+    lidar_distance_m: 50.0
+    lidar_vertical_speed_mps: -5.0
+    terrain_clearance_m: 30.0
+    time_trigger_s: 20.0
