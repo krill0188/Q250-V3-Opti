@@ -1,0 +1,109 @@
+# Phase 5: 기만 엔진 + Silvus 통신 설정
+
+deception:
+  # 기만 엔진
+  engine_hz: 5
+  threat_confidence_threshold: 0.7
+  max_deception_duration_s: 15.0
+  
+  # 위협-패턴 매핑 점수 (CL-02)
+  threat_pattern_scores:
+    RADAR:
+      spiral_dive: 90
+      multi_pulse: 85
+      sine_dive: 40
+      random_jink: 30
+      fake_crash: 20
+    IR:
+      fake_crash: 95
+      sine_dive: 70
+      multi_pulse: 60
+      spiral_dive: 30
+      random_jink: 25
+    OPTICAL:
+      random_jink: 90
+      multi_pulse: 80
+      sine_dive: 50
+      spiral_dive: 40
+      fake_crash: 35
+    RF:
+      spiral_dive: 80
+      sine_dive: 75
+      multi_pulse: 70
+      random_jink: 40
+      fake_crash: 30
+    UNKNOWN:
+      multi_pulse: 100
+      spiral_dive: 50
+      sine_dive: 40
+      random_jink: 40
+      fake_crash: 30
+
+  # 기만 효과 모델 (시뮬레이션용, CL-08)
+  deception_effectiveness:
+    "RADAR,spiral_dive": 0.45
+    "IR,fake_crash": 0.60
+    "OPTICAL,random_jink": 0.50
+    "RF,spiral_dive": 0.35
+    "UNKNOWN,multi_pulse": 0.40
+    default: 0.15
+
+  # 검증 레이어 (CL-06)
+  validator:
+    enable_vo_check: true
+    vo_time_horizon_s: 3.0
+    enable_hard_constraints: true
+    clamp_on_violation: true
+
+  # 로깅
+  logger:
+    enabled: true
+    path: "logs/deception_log.jsonl"
+    max_file_mb: 100
+    rotate_count: 5
+
+silvus:
+  # 링크 품질 모니터링
+  monitor_hz: 10
+  per_threshold_pct: 10.0
+  rssi_threshold_dbm: -85.0
+  snr_threshold_db: 5.0
+  jitter_threshold_ms: 50.0
+  channel_scan_list: [1, 6, 11, 14, 19]
+  scan_duration_s: 2.0
+  
+  # 채널 관리
+  channel_manager:
+    max_switch_attempts: 3
+    retry_interval_s: 5.0
+    prefer_higher_channel: false
+    
+  # 메시지 큐
+  message_queue:
+    max_size: 100
+    p0_max_ratio: 0.5      # P0 메시지 최대 50%
+    p1_max_ratio: 0.3      # P1 메시지 최대 30%
+    p2_max_ratio: 0.2      # P2 메시지 최대 20%
+    drop_policy: "p2_first"  # p2_first | p1_then_p2 | oldest
+
+  # 직렬화
+  serialization:
+    format: "cbor"  # cbor | msgpack | json
+    compress: false
+
+  # MAVLink 브릿지
+  mavlink:
+    custom_msg_base_id: 30000
+    heartbeat_hz: 1
+    link_status_hz: 1
+
+# 안전 게이트 연동 (Phase 6 준비)
+safety_gate:
+  enabled: false  # Phase 6에서 활성화
+  p0_timeout_ms: 100
+  escalation_threshold: 3  # 연속 실패 시 에스컬레이션
+
+# 결정론성
+determinism:
+  fixed_seed: true
+  mission_seed_base: 0xDECE1710  # 기본 시드
