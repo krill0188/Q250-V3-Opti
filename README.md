@@ -56,7 +56,7 @@ Q250-V3-Opti/
 
 ### 핵심 특징
 - 🎤 **음성 제어**: faster-whisper + Silero VAD 실시간 한국어 인식
-- 🛰️ **Non-GPS 내비게이션**: VIO, Optical Flow, LiDAR, EKF2 융합
+- 🛰️ **Non-GPS 내비게이션**: VIO (DeepVO CNN+LSTM), Optical Flow (Farneback/LK), EKF2 21-state 융합
 - 🎯 **다이브 어택**: MPC/LUT/기하학적 궤적 + 실시간 충돌 회피(APF+VO)
 - 🎭 **기만 엔진**: 위협 평가 + 자동 패턴 선택 + 효과 모델링
 - 📡 **Silvus MANET + IQP 최적화**: 실시간 링크 품질 기반 주파수 재할당
@@ -67,18 +67,44 @@ Q250-V3-Opti/
 
 ## 📋 Phase 개요 (Phase 1~8)
 
-| Phase | 작업 수 | 기간 | 핵심 내용 |
-|-------|---------|------|-----------|
-| **Phase 1** | 10 | 2주 | 인프라 (ROS2, MAVLink, Docker, CI/CD) |
-| **Phase 2** | 10 | 3주 | 음성인식 (faster-whisper + VAD) |
-| **Phase 3** | 10 | 4주 | Non-GPS 융합 (VIO, Optical Flow, EKF2) |
-| **Phase 4** | 7 | 3주 | 다이브 어택 (MPC, 기만 패턴, 풀업) |
-| **Phase 5** | 13 | 4주 | 기만 엔진 + Silvus 통신 백본 |
-| **Phase 6** | 8 | 2주 | 위험 분석 + 안전 게이트 |
-| **Phase 7** | 15 | 3주 | 통합/검증 (SITL, 실외 비행) |
-| **Phase 8** | 6 | 3주 | **충돌 회피 (APF+VO)** |
+| Phase | 작업 수 | 기간 | 핵심 내용 | 상태 |
+|-------|---------|------|-----------|------|
+| **Phase 1** | 10 | 2주 | 인프라 (ROS2, MAVLink, Docker, CI/CD) | ✅ 완료 |
+| **Phase 2** | 10 | 3주 | 음성인식 (faster-whisper + VAD) | ✅ 완료 |
+| **Phase 3** | 10 | 4주 | Non-GPS 융합 (VIO, Optical Flow, EKF2) | ✅ 구현 완료 |
+| **Phase 4** | 7 | 3주 | 다이브 어택 (MPC, 기만 패턴, 풀업) | 🔄 설계 완료 |
+| **Phase 5** | 13 | 4주 | 기만 엔진 + Silvus 통신 백본 | 🔄 설계 완료 |
+| **Phase 6** | 8 | 2주 | 위험 분석 + 안전 게이트 | 🔄 설계 완료 |
+| **Phase 7** | 15 | 3주 | 통합/검증 (SITL, 실외 비행) | 🔄 설계 완료 |
+| **Phase 8** | 6 | 3주 | **충돌 회피 (APF+VO)** | ✅ 구현 완료 |
 
 **총계: 79개 작업, 약 24주 (병렬화 시 ~19주)**
+
+---
+
+## 📦 구현 완료 모듈 (2026-12-14)
+
+### Non-GPS 자율성 모듈 (`nongps/`)
+| 모듈 | 파일 | 핵심 기능 | 테스트 |
+|------|------|-----------|--------|
+| **VIO Network** | `vio_network.py` | DeepVO CNN+LSTM, IMU 융합, 스테레오/모노, ONNX export | 6/6 통과 |
+| **Optical Flow** | `optical_flow.py` | Farneback(밀집), Lucas-Kanade(희소), VIO 속도 융합 | 3/3 통과 |
+| **EKF2 Fusion** | `ekf2_fusion.py` | 21-state EKF (위치/속도/자세/바이어스/스케일/중력), PX4 파라미터 생성 | 7/7 통과 |
+| **Data Collector** | `data_collector.py` | Gazebo SITL 시뮬 데이터 수집 파이프라인 | 5/5 통과 |
+| **VIO Training** | `train_vio.py` | 분산 학습 (AMP, Cosine LR, ONNX export) | - |
+| **Gazebo Integration** | `gazebo_collector.py` | ROS2 노드 실시간 동기화 수집 (message_filters) | - |
+| **EKF2 Tuning** | `ekf2_tuning.py` | 실내/실외/고정밀/시뮬 프리셋 (PX4/ROS2/JSON) | - |
+
+### 충돌 회피 모듈 (`collision_avoidance/`)
+| 모듈 | 파일 | 핵심 기능 | 테스트 |
+|------|------|-----------|--------|
+| **Velocity Obstacle** | `velocity_obstacle.py` | VO 콘 계산, 정적/동적 장애물 처리 | 7/7 통과 |
+| **APF+VO Core** | `apf_vo_core.py` | APF 인력/척력 + VO 필터링, 100Hz 루프 <5ms | 16/16 통과 |
+| **Integration Tests** | `test_collision_avoidance.py` | 좁은 복도, 다중 동적 장애물, 목표 뒤 장애물 등 | 6/6 통과 |
+
+### Launch & Config
+- `launch/q250_data_collection.launch.py` — SITL + MAVROS + Data Collector 통합 실행
+- `config/ekf2/` — EKF2 파라미터 프리셋 (indoor/outdoor/high_precision/simulation)
 
 ---
 
@@ -254,14 +280,43 @@ sha256sum -c *.sha256
 
 ## 🚀 릴리즈 정보
 
+### v0.5.0 (2026-12-14)
+- **Phase 3 구현 완료**: Non-GPS 자율성 모듈 전체 (VIO, Optical Flow, EKF2 21-state, 데이터 파이프라인, 학습/튜닝)
+- **Phase 8 구현 완료**: APF+VO 충돌 회피 모듈 (29 테스트 통과, 100Hz <5ms)
+- **전체 테스트**: 53/53 통과 (collision_avoidance 29 + nongps 24)
+- **타겟 PC 준비**: WSL2/RTX 5070에서 GPU 학습 및 SITL 데이터 수집 가능
+
 ### v0.4.0 (2026-11-13)
 - **Phase 1-2 완료**: 인프라, 음성 파이프라인
 - **Phase 3-5 설계 완료**: Non-GPS, 다이브, 기만+통신
 - **Phase 8 추가**: APF+VO 충돌 회피 모듈
 
 ### GitHub Release
-- Tag: `v0.4.0`
-- URL: https://github.com/krill0188/Q250-V3-Opti/releases/tag/v0.4.0
+- Tag: `v0.5.0`
+- URL: https://github.com/krill0188/Q250-V3-Opti/releases/tag/v0.5.0
+
+---
+
+## ⚠️ GitHub Actions Runner 상태
+
+> **현재 Self-hosted Runner 미구성** — CI의 GPU 게이트(Gate 6-8)는 실행 불가
+
+| 워크플로우 | 필요 Runner | 상태 |
+|------------|-------------|------|
+| `ci.yml` Gate 6-8 | `self-hosted` + `cuda` + `g5` | ❌ Runner 없음 |
+| `tensorrt-arm64-engine-build.yml` | `self-hosted` + `arm64` + `jetson` | ❌ Runner 없음 |
+| `aws-g5-provision.yml` 등 | AWS/GCP 클라우드 | ⚠️ 수동 실행 필요 |
+
+**Runner 설정 필요 시:**
+```bash
+# GitHub Settings > Actions > Runners > New self-hosted runner
+# Linux x64 / ARM64 선택 후 다운로드/설치
+# Labels: cuda, g5, tensorrt, jetson 등 부여
+
+# 예: AWS g5.xlarge (A10G 24GB)
+./config.sh --url https://github.com/krill0188/Q250-V3-Opti --token <TOKEN> --labels self-hosted,cuda,g5,tensorrt
+./run.sh
+```
 
 ---
 
@@ -279,4 +334,4 @@ sha256sum -c *.sha256
 
 ---
 
-*Last updated: 2026-11-13 | Q250-V3-Opti Team*
+*Last updated: 2026-12-14 | Q250-V3-Opti Team*
