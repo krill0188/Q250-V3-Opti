@@ -460,6 +460,7 @@ jobs:
         run: |
           scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/deploy_package/engine_manifest.json             ./gate_b4_engine_manifest.json 2>/dev/null || echo "No engine_manifest.json"
           scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/deploy_package/MANIFEST_PHASE2.txt             ./gate_b4_MANIFEST_PHASE2.txt 2>/dev/null || echo "No MANIFEST_PHASE2.txt"
+          scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/build/architecture_verification.txt             ./gate_b4_architecture_verification.txt 2>/dev/null || echo "No architecture_verification.txt"
           scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/q250-v3-opti-phase2-jetson-orin-*.tar.gz             ./ 2>/dev/null || echo "No deploy package"
           scp -i ~/.ssh/jetson_key -o StrictHostKeyChecking=no -P ${{ env.JETSON_PORT }}             ${{ env.JETSON_USER }}@${{ needs.provision-jetson.outputs.jetson_host }}:${{ env.PROJECT_DIR }}/q250-v3-opti-phase2-jetson-orin-*.tar.gz.sha256             ./ 2>/dev/null || echo "No SHA256"
 
@@ -470,6 +471,7 @@ jobs:
           path: |
             gate_b4_engine_manifest.json
             gate_b4_MANIFEST_PHASE2.txt
+            gate_b4_architecture_verification.txt
             q250-v3-opti-phase2-jetson-orin-*.tar.gz
             q250-v3-opti-phase2-jetson-orin-*.tar.gz.sha256
           retention-days: 30
@@ -580,6 +582,63 @@ jobs:
         with:
           name: gate-results-track-b
           path: gate_results.json
+          retention-days: 30
+
+  track-b-consolidated-evidence:
+    name: "Track B Consolidated Evidence Artifact"
+    needs: [track-b-gate-results]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download all Track B artifacts from workflow storage
+        uses: actions/download-artifact@v4
+        with:
+          path: ./track-b-staging
+
+      - name: Stage consolidated evidence with canonical filenames
+        run: |
+          mkdir -p track-b-evidence/profiling \
+                   track-b-evidence/tensorrt_models \
+                   track-b-evidence/deploy_package \
+                   track-b-evidence/build
+
+          # Gate B1: DLA Core Count + Benchmark
+          cp track-b-staging/gate-b1-dla-evidence/gate_b1_dla_core_count.txt           track-b-evidence/profiling/dla_core_count.txt           2>/dev/null || true
+          cp track-b-staging/gate-b1-dla-evidence/gate_b1_dla_benchmark.csv           track-b-evidence/profiling/dla_benchmark.csv           2>/dev/null || true
+
+          # Gate B2: Native INT8 .calib Cache
+          cp track-b-staging/gate-b2-int8-evidence/gate_b2_calibration_cache_manifest.json      track-b-evidence/tensorrt_models/calibration_cache_manifest.json      2>/dev/null || true
+          cp track-b-staging/gate-b2-int8-evidence/gate_b2_calibration_entropy_vs_percentile.json track-b-evidence/tensorrt_models/calibration_entropy_vs_percentile.json 2>/dev/null || true
+          cp track-b-staging/gate-b2-int8-evidence/gate_b2_calibration_rtol_verification.json   track-b-evidence/tensorrt_models/calibration_rtol_verification.json   2>/dev/null || true
+
+          # Gate B3: Power/Thermal MAXN tegrastats 60s
+          cp track-b-staging/gate-b3-thermal-evidence/gate_b3_tegrastats_gate4_60s.log        track-b-evidence/profiling/tegrastats_gate4_60s.log        2>/dev/null || true
+          cp track-b-staging/gate-b3-thermal-evidence/gate_b3_tegrastats_gate4_60s.csv        track-b-evidence/profiling/tegrastats_gate4_60s.csv        2>/dev/null || true
+          cp track-b-staging/gate-b3-thermal-evidence/gate_b3_power_mode_verification.txt     track-b-evidence/profiling/power_mode_verification.txt     2>/dev/null || true
+
+          # Gate B4: ARM64 sm_87 Engine + Deploy Package
+          cp track-b-staging/gate-b4-arm64-evidence/gate_b4_engine_manifest.json       track-b-evidence/deploy_package/engine_manifest.json       2>/dev/null || true
+          cp track-b-staging/gate-b4-arm64-evidence/gate_b4_MANIFEST_PHASE2.txt        track-b-evidence/deploy_package/MANIFEST_PHASE2.txt        2>/dev/null || true
+          cp track-b-staging/gate-b4-arm64-evidence/gate_b4_architecture_verification.txt track-b-evidence/build/architecture_verification.txt 2>/dev/null || true
+          cp track-b-staging/gate-b4-arm64-evidence/q250-v3-opti-phase2-jetson-orin-*.tar.gz    track-b-evidence/deploy_package/ 2>/dev/null || true
+          cp track-b-staging/gate-b4-arm64-evidence/q250-v3-opti-phase2-jetson-orin-*.tar.gz.sha256 track-b-evidence/deploy_package/ 2>/dev/null || true
+
+          # Gate B5: Full Pipeline Integration
+          cp track-b-staging/gate-b5-integration-evidence/gate_b5_phase2_validation_results.json track-b-evidence/phase2_validation_results.json 2>/dev/null || true
+          cp track-b-staging/gate-b5-integration-evidence/gate_b5_phase2_validation_summary.csv  track-b-evidence/phase2_validation_summary.csv  2>/dev/null || true
+
+          # Track B gate_results.json
+          cp track-b-staging/gate-results-track-b/gate_results.json track-b-evidence/gate_results.json 2>/dev/null || true
+
+          echo "=== Consolidated Track B Evidence (canonical filenames) ==="
+          find track-b-evidence -type f | sort
+
+      - name: Upload consolidated Track B evidence artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: track-b-evidence
+          path: track-b-evidence/
           retention-days: 30
 
   cleanup-jetson:
