@@ -1067,12 +1067,12 @@ def export_pytorch_to_tensorrt(
 
     Args:
         calibration_dataset: INT8 캘리브레이션용 DataLoader (필수 if int8=True)
-        calib_method: "entropy" (IInt8EntropyCalibrator2) or "percentile" (IInt8MinMaxCalibrator)
+        calib_method: "entropy", "percentile", or "both" (runs both methods sequentially)
         calib_batches: 최대 캘리브레이션 배치 수 (기본 32)
         calib_batch_size: 캘리브레이션 배치 크기 (기본 32)
         calib_percentile: percentile calibrator용 백분위수 (기본 99.9)
     Returns:
-        (onnx_path, engine_path)
+        (onnx_path, engine_path) — engine_path is the last method's engine when calib_method="both"
     """
     if int8 and calibration_dataset is None:
         raise ValueError("INT8 mode requires calibration_dataset (DataLoader)")
@@ -1081,11 +1081,9 @@ def export_pytorch_to_tensorrt(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     onnx_path = output_dir / f"{model_name}.onnx"
-    engine_path = output_dir / f"{model_name}.engine"
     simplified_onnx_path = output_dir / f"{model_name}_simplified.onnx"
-    calibration_cache = output_dir / f"{model_name}.calib"
 
-    # 1. PyTorch -> ONNX
+    # 1. PyTorch -> ONNX (once, shared by both methods)
     export_to_onnx(model, dummy_input, str(onnx_path))
 
     # 2. Simplify ONNX (optional)
@@ -1094,44 +1092,62 @@ def export_pytorch_to_tensorrt(
     else:
         final_onnx = str(onnx_path)
 
-    # Prepare calibration data for INT8
-    calibration_data = None
-    if int8:
-        print("Preparing INT8 calibration data...")
-        calibration_data = []
-        model.eval()
-        torch_module = _get_torch()
-        with torch_module.no_grad():
-            for batch_idx, (inputs, _) in enumerate(calibration_dataset):
-                if batch_idx >= calib_batches:
-                    break
-                calibration_data.append(inputs.cpu().numpy())
-        calibration_data = np.concatenate(calibration_data, axis=0)
-        print(
-            f"Prepared calibration data: {calibration_data.shape} ({calib_batches} batches x {calib_batch_size})"
+    # Determine which calibration methods to run
+    if calib_method == "both":
+        methods_to_run = ["entropy", "percentile"]
+    else:
+        methods_to_run = [calib_method]
+
+    engine_paths = []
+    for method in methods_to_run:
+        engine_path = output_dir / f"{model_name}_{method}.engine"
+        calibration_cache = output_dir / f"{model_name}_{method}.calib"
+
+        # Prepare calibration data for INT8
+        calibration_data = None
+        if int8:
+            print(f"Preparing INT8 calibration data for {method}...")
+            calibration_data = []
+            model.eval()
+            torch_module = _get_torch()
+            with torch_module.no_grad():
+                for batch_idx, (inputs, _) in enumerate(calibration_dataset):
+                    if batch_idx >= calib_batches:
+                        break
+                    calibration_data.append(inputs.cpu().numpy())
+            calibration_data = np.concatenate(calibration_data, axis=0)
+            print(
+                f"Prepared calibration data: {calibration_data.shape} ({calib_batches} batches x {calib_batch_size})"
+            )
+
+        # Build TensorRT engine with INT8 calibration
+        success = build_tensorrt_engine(
+            final_onnx,
+            str(engine_path),
+            fp16_mode=fp16,
+            tf32_mode=tf32,
+            int8_mode=int8,
+            calibration_data=calibration_data,
+            calibration_cache=str(calibration_cache),
+            calib_method=method,
+            calib_batches=calib_batches,
+            calib_batch_size=calib_batch_size,
+            calib_percentile=calib_percentile,
         )
 
-    # 4. ONNX -> TensorRT
-    success = build_tensorrt_engine(
-        final_onnx,
-        str(engine_path),
-        fp16_mode=fp16,
-        tf32_mode=tf32,
-        int8_mode=int8,
-        calibration_data=calibration_data,
-        calibration_cache=str(calibration_cache),
-        calib_method=calib_method,
-        calib_batches=calib_batches,
-        calib_batch_size=calib_batch_size,
-        calib_percentile=calib_percentile,
+        if success:
+            # Verify
+            test_input = np.random.randn(1, 1, 157, 40).astype(np.float32)
+            verify_tensorrt_engine(str(engine_path), final_onnx, test_input)
+            engine_paths.append(str(engine_path))
+        else:
+            print(f"WARNING: Failed to build {method} engine for {model_name}")
+
+    # Return the last engine path for compatibility; first is onnx_path
+    final_engine_path = (
+        engine_paths[-1] if engine_paths else str(output_dir / f"{model_name}.engine")
     )
-
-    if success:
-        # Verify
-        test_input = np.random.randn(1, 1, 157, 40).astype(np.float32)
-        verify_tensorrt_engine(str(engine_path), final_onnx, test_input)
-
-    return str(onnx_path), str(engine_path)
+    return str(onnx_path), final_engine_path
 
 
 def benchmark_tensorrt_engine(
@@ -1235,9 +1251,9 @@ if __name__ == "__main__":
     parser.add_argument(
         "--calib_method",
         type=str,
-        choices=["entropy", "percentile"],
+        choices=["entropy", "percentile", "both"],
         default="entropy",
-        help="INT8 calibration method: 'entropy' (IInt8EntropyCalibrator2) or 'percentile' (IInt8MinMaxCalibrator)",
+        help="INT8 calibration method: 'entropy' (IInt8EntropyCalibrator2), 'percentile' (IInt8MinMaxCalibrator), or 'both' (runs both methods sequentially)",
     )
     parser.add_argument(
         "--calib_batches",
