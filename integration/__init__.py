@@ -50,6 +50,8 @@ from .flightlog_adapter import Provenance as FLProvenance
 from .flightlog_adapter import VehicleGlobalPosition, VehicleLocalPosition
 from .mavlink_adapter import MAVLinkAdapter, MAVLinkMessage
 from .mavlink_adapter import Provenance as MLProvenance
+from .deception_dive_coordinator import DeceptionDiveCoordinator, create_coordinator
+from .safety_gate_integration import SafetyGateIntegrator, create_safety_gate
 
 __all__ = [
     # Common types
@@ -92,6 +94,12 @@ __all__ = [
     "ProvenanceRecord",
     "find_common_time_range",
     "resample_to_common_grid",
+    # Phase 5: Deception-Dive Coordinator
+    "DeceptionDiveCoordinator",
+    "create_coordinator",
+    # Phase 6: Safety Gate Integration
+    "SafetyGateIntegrator",
+    "create_safety_gate",
 ]
 
 __version__ = "0.1.0"

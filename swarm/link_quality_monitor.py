@@ -7,8 +7,8 @@ import subprocess
 from typing import Dict, List, Optional, Any
 from dataclasses import dataclass, field
 
-from ..deception.config import get_deception_config, DeceptionConfig
-from ..deception.models import LinkQuality
+from deception.config import get_deception_config, DeceptionConfig
+from deception.models import LinkQuality
 
 
 @dataclass

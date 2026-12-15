@@ -1,12 +1,12 @@
 """Swarm 패키지 - Phase 5 Silvus 통신 백본"""
 
-from ..deception.config import (
+from deception.config import (
     DeceptionConfig, get_deception_config, reset_deception_config,
     DeceptionEngineConfig, SilvusConfig, SafetyGateConfig, DeterminismConfig,
     ChannelManagerConfig, MessageQueueConfig, SerializationConfig, MavlinkBridgeConfig,
     ValidatorConfig, LoggerConfig, ThreatPatternScores, DeceptionEffectiveness
 )
-from ..deception.models import (
+from deception.models import (
     ThreatType, ThreatLevel, DeceptionPattern, MessagePriority,
     ThreatTrack, ThreatAssessment, DeceptionCommand, LinkQuality,
     DeceptionLogEntry, ValidationResult, MavlinkCustomMsg

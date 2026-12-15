@@ -5,12 +5,12 @@ import time
 from typing import Dict, List, Optional, Any, Callable
 from dataclasses import dataclass
 
-from ..deception.config import get_deception_config, DeceptionConfig
-from ..deception.models import (
+from deception.config import get_deception_config, DeceptionConfig
+from deception.models import (
     LinkQuality, MessagePriority, ThreatAssessment, DeceptionCommand,
     MavlinkCustomMsg
 )
-from ..deception.deception_logger import DeceptionLogEntry
+from deception.deception_logger import DeceptionLogEntry
 from .link_quality_monitor import LinkQualityMonitor
 from .channel_manager import ChannelManager, PriorityMessageQueue, ChannelInfo, ChannelState
 

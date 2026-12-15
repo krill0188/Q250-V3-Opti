@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 import heapq
 
-from ..deception.config import get_deception_config, DeceptionConfig
-from ..deception.models import LinkQuality, MessagePriority
+from deception.config import get_deception_config, DeceptionConfig
+from deception.models import LinkQuality, MessagePriority
 
 
 class ChannelState(Enum):

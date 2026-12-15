@@ -154,7 +154,7 @@ class DeceptionDiveCoordinator:
             self.silvus_manager.send_threat_assessment(assessment)
             self.stats['silvus_tx'] += 1
     
-    def _on_deception_command(self, command: DeceptionCommand):
+    async def _on_deception_command(self, command: DeceptionCommand):
         """기만 명령 생성됨 (DeceptionEngine → DiveController)"""
         self.current_deception_cmd = command
         self.deception_active = True
@@ -252,7 +252,7 @@ class DeceptionDiveCoordinator:
         
         # 다이브 컨트롤러에 NONE 패턴 전송
         if self.dive_controller:
-            from ..deception.models import DeceptionCommand, DeceptionPattern, MessagePriority
+            from deception.models import DeceptionCommand, DeceptionPattern, MessagePriority
             cancel_cmd = DeceptionCommand(
                 pattern=DeceptionPattern.NONE,
                 params={},
@@ -285,8 +285,8 @@ class DeceptionDiveCoordinator:
     
     def inject_threat(self, threat_type, range_m, bearing_deg, speed_mps, duration_s):
         """외부에서 위협 주입 (테스트/시뮬용)"""
-        from ..deception.models import ThreatType
-        from ..deception.threat_assessment import inject_sim_threat
+        from deception.models import ThreatType
+        from deception.threat_assessment import inject_sim_threat
         return inject_sim_threat(
             self.threat_engine, threat_type, range_m, bearing_deg, speed_mps, duration_s
         )
@@ -310,6 +310,6 @@ class DeceptionDiveCoordinator:
 def create_coordinator(dive_controller: DiveController = None,
                       silvus_manager: SilvusManager = None,
                       config_path: str = "config/deception/deception_params.yaml") -> DeceptionDiveCoordinator:
-    from ..deception.config import get_deception_config
+    from deception.config import get_deception_config
     config = get_deception_config(config_path)
     return DeceptionDiveCoordinator(config, dive_controller, silvus_manager)

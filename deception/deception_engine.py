@@ -308,7 +308,7 @@ class DeceptionEngine:
 # 편의 함수: 기만 엔진 + 다이브 컨트롤러 통합 생성
 def create_deception_system(dive_controller: DiveController = None,
                            config_path: str = "config/deception/deception_params.yaml") \
-        -> tuple[ThreatAssessmentEngine, DeceptionEngine]:
+        -> "tuple[ThreatAssessmentEngine, DeceptionEngine]":
     """위협 평가 + 기만 엔진 통합 생성"""
     from .threat_assessment import ThreatAssessmentEngine
     from .config import get_deception_config

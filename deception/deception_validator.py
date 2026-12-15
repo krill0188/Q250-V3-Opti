@@ -10,7 +10,7 @@ from .models import ValidationResult, DeceptionCommand, DeceptionPattern, Threat
 from dive.trajectory.models import DiveTrajectory, TrajectoryPoint, DiveCommand
 from dive.trajectory.config import DiveConfig
 from dive.patterns import get_pattern, PatternParams
-from collision_avoidance.apf_vo_core import APFVOCore, VOConfig
+from collision_avoidance.apf_vo_core import APFVOCore, APFVOConfig
 
 
 class DeceptionValidator:
@@ -32,7 +32,7 @@ class DeceptionValidator:
         # 충돌회피 엔진 (VO 검사용)
         self.apf_vo: Optional[APFVOCore] = None
         if self.validator_config.enable_vo_check:
-            vo_config = VOConfig()
+            vo_config = APFVOConfig()
             vo_config.time_horizon = self.validator_config.vo_time_horizon_s
             self.apf_vo = APFVOCore(vo_config)
         
