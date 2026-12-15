@@ -1,0 +1,76 @@
+Q250-V3-Opti mission check
+root=/Users/amaster/projectm/Q250-V3-Opti
+host=sujinui-MacBook-Pro.local
+os=Darwin
+arch=x86_64
+timestamp=20261208T070902Z
+commands_sent_to_fc=0
+hardware_status=NOT_CHECKED
+
+STATUS      CHECK                                  DETAIL
+--------------------------------------------------------------------------
+PASS        project/AGENTS.md                      present
+PASS        project/CLAUDE.md                      present
+PASS        project/mission_check.md               present
+PASS        project/.specs/spec.md                 present
+PASS        project/.specs/plan.md                 present
+PASS        project/.specs/tasks.md                present
+PASS        project/.speckit/llm_providers.yaml    present
+PASS        project/.agora/team.json               present
+PASS        project/.hermes/governance/config.json present
+PASS        tool/git                               /usr/local/bin/git
+PASS        tool/python3                           /Library/Frameworks/Python.framework/Versions/3.9/bin/python3
+PASS        tool/cmake                             /usr/local/bin/cmake
+PASS        tool/ninja                             /usr/local/bin/ninja
+BLOCKED     tool/colcon                            not_found
+             action: install or expose the required target-PC tool
+BLOCKED     tool/rosdep                            not_found
+             action: install or expose the required target-PC tool
+BLOCKED     tool/ros2                              not_found
+             action: install or expose the required target-PC tool
+BLOCKED     tool/gz                                not_found
+             action: install or expose the required target-PC tool
+PASS        tool/docker                            /usr/local/bin/docker
+WARN        optional-runtime/MicroXRCEAgent        not_found
+             action: install before PX4 transport or field operation
+WARN        optional-runtime/mavlink-routerd       not_found
+             action: install before PX4 transport or field operation
+WARN        optional-runtime/qgroundcontrol        not_found
+             action: install before PX4 transport or field operation
+BLOCKED     ros2_humble_setup                      missing
+             action: install ROS 2 Humble or set the approved ROS 2 path
+PASS        px4_source                             /Users/amaster/PX4-Autopilot
+PASS        q250_ros_workspace                     present
+WARN        gpu_visibility                         not_found
+             action: run this check on NVIDIA target PC/Jetson for CUDA validation
+WARN        cuda_toolkit                           not_found
+             action: install/use JetPack CUDA on the Jetson target
+NOT_CHECKED jetson_tegrastats                      not_found
+             action: only required on Jetson Orin; verify on the deployment target
+WARN        tensorrt_python                        unavailable
+             action: install the JetPack-compatible TensorRT package on Jetson
+PASS        q250/config/px4/q250-v3-opti_v1.15_baseline.params present
+PASS        q250/config/ros_gz_bridge.yaml         present
+PASS        q250/scripts/preflight/check_speckit_readiness.sh present
+PASS        q250/scripts/hardware_preflight.py     present
+PASS        q250/build_cuda.sh                     present
+PASS        artifact/checkpoints/binary/best_model.pth present
+PASS        artifact/checkpoints/multiclass/best_model.pth present
+PASS        artifact/models/denoising/deepfilter.onnx present
+PASS        dataset_root                           /Users/amaster/data/drone_datasets
+PASS        dataset/uzh_fpv                        present
+PASS        dataset/idf_ds                         present
+PASS        dataset/ign_fixed_wing                 present
+PASS        dataset/fixed_wing_attitude            present
+BLOCKED     ros2_workspace_build                   not_built
+             action: run colcon build after rosdep install
+NOT_CHECKED cuda_build                             library_missing
+             action: run ./build_cuda.sh Release on CUDA target
+NOT_CHECKED previous_readiness_report              not_found
+             action: run check_speckit_readiness.sh for the detailed inventory
+
+SUMMARY pass=29 warn=6 blocked=6 not_checked=3
+READINESS=BLOCKED
+next_action=resolve BLOCKED items, then rerun scripts/mission_check.sh
+report=/Users/amaster/projectm/Q250-V3-Opti/evidence/mission-check-test/20261208T070902Z.txt
+json=/Users/amaster/projectm/Q250-V3-Opti/evidence/mission-check-test/20261208T070902Z.json

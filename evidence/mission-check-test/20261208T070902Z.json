@@ -1,0 +1,234 @@
+{
+  "timestamp": "20261208T070902Z",
+  "root": "/Users/amaster/projectm/Q250-V3-Opti",
+  "commands_sent_to_fc": 0,
+  "hardware_status": "NOT_CHECKED",
+  "summary": {
+    "pass": 29,
+    "warn": 6,
+    "blocked": 6,
+    "not_checked": 3
+  },
+  "checks": [
+    {
+      "status": "PASS",
+      "name": "project/AGENTS.md",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "project/CLAUDE.md",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "project/mission_check.md",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "project/.specs/spec.md",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "project/.specs/plan.md",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "project/.specs/tasks.md",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "project/.speckit/llm_providers.yaml",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "project/.agora/team.json",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "project/.hermes/governance/config.json",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "tool/git",
+      "detail": "/usr/local/bin/git"
+    },
+    {
+      "status": "PASS",
+      "name": "tool/python3",
+      "detail": "/Library/Frameworks/Python.framework/Versions/3.9/bin/python3"
+    },
+    {
+      "status": "PASS",
+      "name": "tool/cmake",
+      "detail": "/usr/local/bin/cmake"
+    },
+    {
+      "status": "PASS",
+      "name": "tool/ninja",
+      "detail": "/usr/local/bin/ninja"
+    },
+    {
+      "status": "BLOCKED",
+      "name": "tool/colcon",
+      "detail": "not_found"
+    },
+    {
+      "status": "BLOCKED",
+      "name": "tool/rosdep",
+      "detail": "not_found"
+    },
+    {
+      "status": "BLOCKED",
+      "name": "tool/ros2",
+      "detail": "not_found"
+    },
+    {
+      "status": "BLOCKED",
+      "name": "tool/gz",
+      "detail": "not_found"
+    },
+    {
+      "status": "PASS",
+      "name": "tool/docker",
+      "detail": "/usr/local/bin/docker"
+    },
+    {
+      "status": "WARN",
+      "name": "optional-runtime/MicroXRCEAgent",
+      "detail": "not_found"
+    },
+    {
+      "status": "WARN",
+      "name": "optional-runtime/mavlink-routerd",
+      "detail": "not_found"
+    },
+    {
+      "status": "WARN",
+      "name": "optional-runtime/qgroundcontrol",
+      "detail": "not_found"
+    },
+    {
+      "status": "BLOCKED",
+      "name": "ros2_humble_setup",
+      "detail": "missing"
+    },
+    {
+      "status": "PASS",
+      "name": "px4_source",
+      "detail": "/Users/amaster/PX4-Autopilot"
+    },
+    {
+      "status": "PASS",
+      "name": "q250_ros_workspace",
+      "detail": "present"
+    },
+    {
+      "status": "WARN",
+      "name": "gpu_visibility",
+      "detail": "not_found"
+    },
+    {
+      "status": "WARN",
+      "name": "cuda_toolkit",
+      "detail": "not_found"
+    },
+    {
+      "status": "NOT_CHECKED",
+      "name": "jetson_tegrastats",
+      "detail": "not_found"
+    },
+    {
+      "status": "WARN",
+      "name": "tensorrt_python",
+      "detail": "unavailable"
+    },
+    {
+      "status": "PASS",
+      "name": "q250/config/px4/q250-v3-opti_v1.15_baseline.params",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "q250/config/ros_gz_bridge.yaml",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "q250/scripts/preflight/check_speckit_readiness.sh",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "q250/scripts/hardware_preflight.py",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "q250/build_cuda.sh",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "artifact/checkpoints/binary/best_model.pth",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "artifact/checkpoints/multiclass/best_model.pth",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "artifact/models/denoising/deepfilter.onnx",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "dataset_root",
+      "detail": "/Users/amaster/data/drone_datasets"
+    },
+    {
+      "status": "PASS",
+      "name": "dataset/uzh_fpv",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "dataset/idf_ds",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "dataset/ign_fixed_wing",
+      "detail": "present"
+    },
+    {
+      "status": "PASS",
+      "name": "dataset/fixed_wing_attitude",
+      "detail": "present"
+    },
+    {
+      "status": "BLOCKED",
+      "name": "ros2_workspace_build",
+      "detail": "not_built"
+    },
+    {
+      "status": "NOT_CHECKED",
+      "name": "cuda_build",
+      "detail": "library_missing"
+    },
+    {
+      "status": "NOT_CHECKED",
+      "name": "previous_readiness_report",
+      "detail": "not_found"
+    }
+  ]
+}

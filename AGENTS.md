@@ -11,9 +11,13 @@ If the stop condition appears to be met, the leader should raise a motion for th
 
 **Heartbeat Member:** leader (woken every 10 min)
 
+## Active Discussions
+
+- `[t_eeef1def]` Path forward for T-01~T-05 DoD validation: Track A blocked o (steps 0/30, discussing)
+
 ## Kanban Summary
 
-- Triage: 1 | Todo: 215 | Ready (queued): 2 | Running: 0 | Blocked: 128 | In review: 0 | Done: 910
+- Triage: 1 | Todo: 270 | Ready (queued): 0 | Running: 0 | Blocked: 158 | In review: 0 | Done: 941
 
 **Triage tasks:**
 - `t_4cf84bfe` assignee=developer — Verify ARM64 TensorRT engine build gate for JetPack 6.x
@@ -24,11 +28,7 @@ If the stop condition appears to be met, the leader should raise a motion for th
 - `t_9dea303f` assignee=developer — [Track A] Execute Phase 1 quality gate validation on AWS g5.
 - `t_9e47b97b` assignee=developer — [Track A] Register self-hosted GitHub runner on g5.xlarge (l
 - `t_995d1261` assignee=developer — Configure AWS credentials and GitHub PAT for Phase 1 CI pipe
-- ... +210 more
-
-**Ready (queued) tasks:**
-- `t_fc8cb2cc` assignee=? — test
-- `t_e516a92f` assignee=? — test
+- ... +265 more
 
 **Blocked tasks:**
 - `t_e29fef99` assignee=tester — Verify validation results and update Track A task statuses
@@ -36,9 +36,9 @@ If the stop condition appears to be met, the leader should raise a motion for th
 - `t_a78931e1` assignee=devops — Execute CI quality gates 1-8 validation
 - `t_b7aa299f` assignee=developer — Run CUDA build and ctest suite
 - `t_95bd5382` assignee=developer — Run Python bindings validation
-- ... +123 more
+- ... +153 more
 
-**Last heartbeat:** 2026-12-14T13:22:04.799705+00:00
+**Last heartbeat:** 2026-12-15T02:00:55.707418+00:00
 
 ## Recent Decisions
 

@@ -1,0 +1,693 @@
+openapi: 3.0.3
+info:
+  title: CloudJetson API
+  description: |
+    CloudJetson REST API for provisioning Jetson AGX Orin instances for CI/CD pipeline execution.
+    Used by Q250-V3-Opti Track B validation pipeline to rent sm_87 hardware with DLA cores.
+  version: v1
+  contact:
+    name: CloudJetson Support
+    url: https://cloudjetson.com/support
+    email: support@cloudjetson.com
+  license:
+    name: Proprietary
+    url: https://cloudjetson.com/terms
+servers:
+  - url: https://api.cloudjetson.com/v1
+    description: Production API
+  - url: https://app.cloudj.net/v1
+    description: Alternative API endpoint
+paths:
+  /instance-types:
+    get:
+      summary: List available instance types
+      description: Returns the catalog of available Jetson Orin instance types with pricing and region availability.
+      operationId: listInstanceTypes
+      tags:
+        - Catalog
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of instance types
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/InstanceType'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /ssh-keys:
+    post:
+      summary: Upload SSH public key
+      description: Uploads an SSH public key to CloudJetson for instance access. The key name must be unique per account.
+      operationId: uploadSshKey
+      tags:
+        - SSH
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SshKeyUploadRequest'
+      responses:
+        '201':
+          description: SSH key uploaded successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SshKey'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: Key name already exists
+        '500':
+          $ref: '#/components/responses/ServerError'
+    get:
+      summary: List SSH public keys
+      description: Lists all uploaded SSH public keys for the authenticated account.
+      operationId: listSshKeys
+      tags:
+        - SSH
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of SSH keys
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SshKey'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /instances:
+    post:
+      summary: Provision a Jetson Orin instance
+      description: |
+        Provisions a new Jetson AGX Orin instance on CloudJetson.
+        The instance is created with the specified SSH key and user data script.
+        Instance typically becomes active within 3-5 minutes.
+      operationId: provisionInstance
+      tags:
+        - Instances
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InstanceProvisionRequest'
+      responses:
+        '201':
+          description: Instance provisioning started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Instance'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Instance name conflict or quota exceeded
+        '500':
+          $ref: '#/components/responses/ServerError'
+    get:
+      summary: List instances
+      description: Lists all instances for the authenticated account, including their status and public IP addresses.
+      operationId: listInstances
+      tags:
+        - Instances
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum:
+              - provisioning
+              - active
+              - running
+              - stopping
+              - stopped
+              - terminated
+              - failed
+          description: Filter by instance status
+      responses:
+        '200':
+          description: List of instances
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Instance'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /instances/{instance_id}:
+    get:
+      summary: Get instance details
+      description: Returns details for a specific instance including current status, public IP, and hardware verification data.
+      operationId: getInstance
+      tags:
+        - Instances
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: instance_id
+          in: path
+          required: true
+          schema:
+            type: string
+            description: Unique instance identifier
+      responses:
+        '200':
+          description: Instance details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Instance'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Instance not found
+        '500':
+          $ref: '#/components/responses/ServerError'
+    delete:
+      summary: Deprovision an instance
+      description: Terminates a Jetson Orin instance and stops billing. Cannot be undone.
+      operationId: deprovisionInstance
+      tags:
+        - Instances
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: instance_id
+          in: path
+          required: true
+          schema:
+            type: string
+            description: Unique instance identifier
+      responses:
+        '200':
+          description: Instance deprovisioning started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/InstanceTermination'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Instance not found
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /gpu/catalog:
+    get:
+      summary: Get GPU catalog
+      description: Returns available GPU configurations including AGX Orin 64GB with pricing, regions, and templates.
+      operationId: getGpuCatalog
+      tags:
+        - GPU
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: GPU catalog
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  configurations:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GpuConfiguration'
+                  templates:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GpuTemplate'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /gpu/quote:
+    post:
+      summary: Get GPU rental quote
+      description: Returns pricing quote for a GPU instance rental with specified configuration, region, template, and duration.
+      operationId: getGpuQuote
+      tags:
+        - GPU
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GpuQuoteRequest'
+      responses:
+        '200':
+          description: Rental quote
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  quote_id:
+                    type: string
+                  total_cents:
+                    type: integer
+                  hourly_cents:
+                    type: integer
+                  configuration_id:
+                    type: string
+                  region:
+                    type: string
+                  template_id:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /gpu:
+    post:
+      summary: Rent GPU instance
+      description: Rents a GPU instance using a previously obtained quote ID.
+      operationId: rentGpuInstance
+      tags:
+        - GPU
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GpuRentRequest'
+      responses:
+        '201':
+          description: GPU instance rented
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  state:
+                    type: string
+                  configuration_id:
+                    type: string
+                  region:
+                    type: string
+                  publicip:
+                    type: string
+                  ssh_port:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /gpu/{instance_id}:
+    get:
+      summary: Get GPU instance status
+      description: Polls the status of a rented GPU instance until it reaches running state with a public IP.
+      operationId: getGpuInstanceStatus
+      tags:
+        - GPU
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: instance_id
+          in: path
+          required: true
+          schema:
+            type: string
+            description: GPU instance identifier
+      responses:
+        '200':
+          description: Instance status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  state:
+                    type: string
+                  intent:
+                    type: string
+                  publicip:
+                    type: string
+                  ssh_port:
+                    type: integer
+                  configuration_id:
+                    type: string
+                  region:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Instance not found
+        '500':
+          $ref: '#/components/responses/ServerError'
+    delete:
+      summary: Terminate GPU instance
+      description: Terminates a rented GPU instance and stops billing.
+      operationId: deleteGpuInstance
+      tags:
+        - GPU
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: instance_id
+          in: path
+          required: true
+          schema:
+            type: string
+            description: GPU instance identifier
+      responses:
+        '200':
+          description: Instance termination started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  state:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Instance not found
+        '500':
+          $ref: '#/components/responses/ServerError'
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: CloudJetson API key obtained from https://cloudjetson.com/settings/api-keys
+  schemas:
+    InstanceType:
+      type: object
+      properties:
+        name:
+          type: string
+          example: jetson-agx-orin-64gb
+        description:
+          type: string
+          example: NVIDIA Jetson AGX Orin 64GB
+        gpu_model:
+          type: string
+          example: AGX Orin
+        memory_gb:
+          type: integer
+          example: 64
+        dla_cores:
+          type: integer
+          example: 2
+        price_hourly_usd:
+          type: number
+          example: 1.70
+        regions:
+          type: array
+          items:
+            type: string
+          example:
+            - us-west-2
+            - us-east-1
+        architecture:
+          type: string
+          example: aarch64
+        compute_capability:
+          type: string
+          example: sm_87
+    SshKeyUploadRequest:
+      type: object
+      required:
+        - name
+        - public_key
+      properties:
+        name:
+          type: string
+          example: q250-jetson-orin-cj-key
+        public_key:
+          type: string
+          example: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5..."
+    SshKey:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        public_key:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    InstanceProvisionRequest:
+      type: object
+      required:
+        - name
+        - instance_type
+        - region
+        - ssh_key_id
+        - disk_size_gb
+        - user_data
+        - quantity
+      properties:
+        name:
+          type: string
+          example: q250-jetson-orin-track-b
+        instance_type:
+          type: string
+          example: jetson-agx-orin-64gb
+        region:
+          type: string
+          example: us-west-2
+        ssh_key_id:
+          type: string
+        disk_size_gb:
+          type: integer
+          minimum: 50
+          maximum: 2000
+          example: 200
+        user_data:
+          type: string
+          description: Base64-encoded cloud-init user data script
+          example: IyEvYmluL2Jhc2gK...
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 10
+          example: 1
+    Instance:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        instance_type:
+          type: string
+        region:
+          type: string
+        status:
+          type: string
+          enum:
+            - provisioning
+            - active
+            - running
+            - stopping
+            - stopped
+            - terminated
+            - failed
+        public_ip:
+          type: string
+        ssh_key_id:
+          type: string
+        disk_size_gb:
+          type: integer
+        architecture:
+          type: string
+          example: aarch64
+        compute_capability:
+          type: string
+          example: sm_87
+        dla_cores:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        provisioned_at:
+          type: string
+          format: date-time
+    InstanceTermination:
+      type: object
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          example: terminating
+    GpuConfiguration:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        gpu_model:
+          type: string
+        memory_gb:
+          type: integer
+        price_hourly_usd:
+          type: number
+        regions:
+          type: array
+          items:
+            type: string
+    GpuTemplate:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        os:
+          type: string
+          example: Ubuntu 22.04
+        cuda:
+          type: string
+          example: 12.x
+        tensorrt:
+          type: string
+          example: 10.x
+    GpuQuoteRequest:
+      type: object
+      required:
+        - configuration_id
+        - region
+        - template_id
+        - hours
+      properties:
+        configuration_id:
+          type: string
+        region:
+          type: string
+        template_id:
+          type: string
+        hours:
+          type: integer
+          minimum: 1
+          example: 4
+        billing_cycle:
+          type: string
+          example: hourly
+    GpuRentRequest:
+      type: object
+      required:
+        - quote_id
+      properties:
+        quote_id:
+          type: string
+  responses:
+    Unauthorized:
+      description: Invalid or missing API key
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+                example: Invalid API key
+    Forbidden:
+      description: Insufficient permissions for this operation
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+                example: "Insufficient scope: gpu:create required"
+    BadRequest:
+      description: Invalid request parameters
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+                example: Invalid instance type
+    ServerError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+                example: Internal server error
+tags:
+  - name: Catalog
+    description: Instance type and GPU catalog operations
+  - name: SSH
+    description: SSH key management for instance access
+  - name: Instances
+    description: Instance provisioning and lifecycle management
+  - name: GPU
+    description: GPU rental operations (alternative API path)

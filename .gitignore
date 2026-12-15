@@ -89,3 +89,18 @@ flight_logs/
 ehthumbs.db
 Desktop.ini
 venv_py39/
+
+# Local agent/runtime state (never release)
+.agora/
+.hermes/
+.local_backup/
+.speckit/
+
+# Python caches and generated calibration artifacts
+__pycache__/
+*.pyc
+tensorrt_models_test/*.calib
+
+# Local environment templates with operator-specific credentials
+.env.*
+!.env.*.template

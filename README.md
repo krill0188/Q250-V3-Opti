@@ -280,6 +280,11 @@ sha256sum -c *.sha256
 
 ## 🚀 릴리즈 정보
 
+### v0.8.0 (2026-12-15)
+- **전체 변경자료 정리**: Jetson Orin 검증 모듈, DLA/INT8/ARM64 품질 게이트, CloudJetson CI/CD 문서·스크립트·ADR, Phase 6 SpecKit 산출물 및 통합 테스트 자료 반영
+- **검증 상태**: Phase 6 로컬 안전 게이트 72/72 통과; Jetson/GPU/Docker/SITL/실기체 게이트는 전용 환경 검증 대기
+- **릴리즈 경계**: 로컬 에이전트 상태·백업·캐시·calibration 생성물은 `.gitignore`로 제외
+
 ### v0.7.0 (2026-12-15)
 - **Phase 6 구현 및 단위검증 완료**: LLM Function Calling 위험 분석, fallback, P0/P1/P2 중재, 벡터 상충 탐지, LTL 검사, 비상 처리, JSONL 감사 로그, Phase 4/5/8 통합 게이트
 - **Phase 6 테스트**: 72/72 통과

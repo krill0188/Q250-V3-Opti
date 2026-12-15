@@ -1,0 +1,64 @@
+# Phase 6: 안전 게이트 설정
+
+safety_gate:
+  # 실행 주기
+  risk_analyzer_hz: 2
+  mediator_hz: 5
+  ltl_horizon: 50
+  
+  # LLM 설정
+  llm_timeout_ms: 200
+  llm_max_retries: 2
+  fallback_threshold: 3  # 연속 타임아웃 시 폴백 전환
+  
+  # 비상 트리거 임계값 (CL-06, AND 게이트)
+  emergency:
+    link_per_threshold: 90
+    link_duration_threshold_s: 5.0
+    link_no_ack_threshold: 10
+    battery_pct_threshold: 15
+    battery_voltage_threshold_v: 3.3
+    ttc_threshold_s: 2.0
+    descent_rate_threshold_mps: 10.0
+    llm_timeout_count_threshold: 3
+    mediation_rejected_threshold: 2
+  
+  # LTL 안전 속성 (하드코딩, 수정 불가)
+  ltl_properties:
+    - "G(!collision)"
+    - "G(pullup_triggered -> F pullup_complete)"
+    - "G(link_lost -> F(link_restored | emergency_land))"
+    - "G(battery_critical -> F emergency_land)"
+    - "G(deception_active -> (speed <= max_speed && angle <= max_angle))"
+  
+  # 상태 추상화 버킷 크기 (LTL 검증용)
+  abstraction:
+    altitude_bucket_m: 10.0
+    speed_bucket_mps: 5.0
+    angle_bucket_deg: 5.0
+    time_bucket_s: 0.1
+  
+  # 로깅
+  logging:
+    path: "logs/safety_gate.jsonl"
+    max_file_mb: 100
+    rotate_count: 5
+    log_level: "INFO"  # DEBUG, INFO, WARNING, ERROR
+  
+  # 결정론성
+  determinism:
+    risk_analyzer_seed_base: 2712847316  # 0xA1B2C3D4
+    mediator_seed_base: 3568432033  # 0xD4C3B2A1
+    mission_seed_offset: true  # mission_id 해시와 XOR
+
+# LLM 공급자 설정 (OpenRouter)
+llm:
+  provider: "openrouter"
+  model: "nvidia/nemotron-3-ultra-550b-a55b"
+  base_url: "https://openrouter.ai/api/v1"
+  api_key_env: "OPENROUTER_API_KEY"
+  temperature: 0.0
+  top_p: 1.0
+  max_tokens: 2048
+  function_calling: true
+  strict_schema: true
