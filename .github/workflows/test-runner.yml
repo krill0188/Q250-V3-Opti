@@ -1,0 +1,19 @@
+name: Test Runner
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/test-runner.yml'
+
+jobs:
+  test-runner:
+    name: Test Self-Hosted Runner (CUDA, g5)
+    runs-on: [self-hosted, cuda, g5]
+    timeout-minutes: 10
+    steps:
+      - name: Check GPU availability
+        run: |
+          echo "Testing runner with labels: self-hosted, cuda, g5"
+          nvidia-smi
+        shell: bash
